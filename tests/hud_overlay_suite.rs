@@ -1600,7 +1600,7 @@ async fn tray_only_temporarily_shows_a_recording_pill_and_restores_on_stop() {
     hud.render().unwrap();
     assert!(
         hud.panel_targets().iter().any(
-            |(_, t)| *t == panel::PanelTarget::Action(PanelAction::SetHudStyle(HudStyle::Pill))
+            |(_, t)| *t == panel::PanelTarget::Action(PanelAction::SetHudStyle(HudStyle::Sky))
         )
     );
     hud.toggle_quick_panel();

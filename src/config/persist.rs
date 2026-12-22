@@ -443,6 +443,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preferences_keep_the_rest_of_the_file_and_reject_bad_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("rustysky.toml");
+        let patch = PreferencesPatch {
+            hotkey: Some("Ctrl+Alt+K".into()),
+            instructions: Some("Answer in \"plain\" words.\nBe brief.".into()),
+            memory_enabled: Some(true),
+        };
+        // The first save creates the file.
+        let saved = save_preferences(&path, &patch).unwrap();
+        assert_eq!(saved.ui.hotkey.as_deref(), Some("Ctrl+Alt+K"));
+        assert_eq!(saved.memory.instructions, patch.instructions);
+        assert!(saved.memory.enabled);
+
+        fs::write(
+            &path,
+            "# mine\nversion = 1\n[routing]\n[ui]\nlocale = \"de\" # keep\n",
+        )
+        .unwrap();
+        save_preferences(
+            &path,
+            &PreferencesPatch {
+                hotkey: Some("off".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# mine") && text.contains("locale = \"de\" # keep"));
+        assert!(text.contains("hotkey = \"off\"") && !text.contains("[memory]"));
+
+        for bad in [
+            PreferencesPatch {
+                hotkey: Some("Ctrl+Nonsense".into()),
+                ..Default::default()
+            },
+            PreferencesPatch {
+                instructions: Some("x".repeat(1501)),
+                ..Default::default()
+            },
+        ] {
+            assert!(save_preferences(&path, &bad).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+    }
+
+    #[test]
     fn model_edits_preserve_comments_update_bindings_and_reject_legacy() {
         let dir = tempfile::tempdir().unwrap();
         let legacy = dir.path().join("legacy.toml");

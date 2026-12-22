@@ -760,3 +760,28 @@ impl HttpEpoch {
         tools::batch(motor, calls, chat)
     }
 }
+
+#[cfg(test)]
+mod instruction_tests {
+    use super::*;
+
+    #[test]
+    fn standing_instructions_are_pinned_and_leave_the_session_budget_alone() {
+        let configured = |text: Option<&str>| {
+            PinnedAnchors::configured(&crate::config::MemoryConfig {
+                instructions: text.map(str::to_owned),
+                ..Default::default()
+            })
+        };
+        assert!(configured(None).entries().is_empty());
+        assert!(configured(Some(" \n ")).entries().is_empty());
+
+        let long = "x".repeat(crate::config::MemoryConfig::MAX_INSTRUCTION_CHARS);
+        let mut anchors = configured(Some(&long));
+        assert_eq!(anchors.entries(), [(AnchorKind::Instructions, long)]);
+        anchors
+            .pin(AnchorKind::Fact, "y".repeat(PinnedAnchors::MAX_CHARS))
+            .unwrap();
+        assert!(anchors.pin(AnchorKind::Fact, "z").is_err());
+    }
+}

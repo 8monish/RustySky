@@ -259,10 +259,13 @@ fn explorer_restart_republishes_registration_and_menu_uses_latest_locale() {
     panel.settings.locale = i18n::Locale::En;
     assert_eq!(
         win32::labels(&panel),
-        ["Quick controls", "Open console", "Quit"]
+        ["Quick controls", "Settings", "Open console", "Quit"]
     );
     panel.settings.locale = i18n::Locale::ZhCn;
-    assert_eq!(win32::labels(&panel), ["快捷控制", "打开控制台", "退出"]);
+    assert_eq!(
+        win32::labels(&panel),
+        ["快捷控制", "设置", "打开控制台", "退出"]
+    );
     assert!(win32::replay_label(&panel).is_none());
     let id = uuid::Uuid::new_v4();
     panel.last_trace = Some((id, 42));
@@ -287,25 +290,32 @@ fn tray_recording_entry_tracks_the_acknowledged_snapshot() {
         panel.recording.state = state;
         let items = win32::menu_items(&panel);
         assert_eq!(items.last(), Some(&(catalog.text(label), action)));
-        assert_eq!(items.len(), 4);
+        assert_eq!(items.len(), 5);
     }
     panel.recording.state = Unavailable;
-    assert_eq!(win32::menu_items(&panel).len(), 3);
+    assert_eq!(win32::menu_items(&panel).len(), 4);
 }
 
 #[test]
-fn helmet_has_a_vermilion_shell_dark_port_and_matching_msb_first_mask() {
-    for size in [16, 24, 32, 48] {
-        let (pixels, mask) = win32::helmet(size);
+fn mark_has_blue_petals_a_dark_pointer_and_a_matching_msb_first_mask() {
+    for size in [16usize, 24, 32, 48] {
+        let (pixels, mask) = win32::mark(size);
         let stride = size.div_ceil(16) * 2;
         assert_eq!(pixels.len(), size * size);
         assert_eq!(mask.len(), stride * size);
         assert_eq!(pixels[0], [0; 4]);
-        assert_eq!(
-            pixels[(size * 3 / 16) * size + size / 2],
-            [40, 78, 217, 255]
+        // Pixels are BGRA. Swapped channels would turn the petals orange.
+        assert!(
+            pixels
+                .iter()
+                .any(|p| p[3] == 255 && p[0].saturating_sub(p[2]) > 40)
         );
-        assert_eq!(pixels[(size / 2) * size + size / 2], [24, 21, 20, 255]);
+        assert!(pixels.iter().all(|p| p[0] >= p[2]));
+        assert!(
+            pixels
+                .iter()
+                .any(|p| p[3] == 255 && p[..3].iter().all(|c| *c < 80))
+        );
         assert!(pixels.iter().any(|p| (1..255).contains(&p[3])));
         for (i, pixel) in pixels.iter().enumerate() {
             let x = i % size;
