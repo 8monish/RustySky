@@ -1,4 +1,4 @@
-use deskdive::config::{MemoryProfileId, MemoryStore};
+use rustysky::config::{MemoryProfileId, MemoryStore};
 use std::{fs, io};
 
 #[path = "models_motor_fixtures.rs"]
@@ -279,7 +279,7 @@ fn refuses_links_at_each_memory_boundary() {
 
 #[test]
 fn compacted_outcomes_preserve_completion_before_evicting_objectives() {
-    use deskdive::models::brain::history::{EpochRotationReason, SessionMemory};
+    use rustysky::models::brain::history::{EpochRotationReason, SessionMemory};
     let mut session = SessionMemory::default();
     session.append("objective".into());
     session.append(format!("you: done {}", "x".repeat(1900)));
@@ -325,7 +325,7 @@ fn external_memory_must_still_be_private_and_safe_to_load() {
 
 #[test]
 fn cache_hints_are_opt_in_and_keep_provider_settings_separate() {
-    use deskdive::{config::ProviderCacheConfig, models::brain::history::CacheHint};
+    use rustysky::{config::ProviderCacheConfig, models::brain::history::CacheHint};
     assert!(ProviderCacheConfig::default().hints().is_empty());
     let cache = ProviderCacheConfig {
         prompt_cache_key: Some("project".into()),
@@ -347,7 +347,7 @@ fn cache_hints_are_opt_in_and_keep_provider_settings_separate() {
 
 #[tokio::test]
 async fn still_receipts_are_metadata_only_and_never_fold_into_memory_or_replay() {
-    use deskdive::{
+    use rustysky::{
         config::AppConfig,
         control::{CommandOrigin, CommandOutcome, ControlHandle, ControlRuntime, ExecutionMode},
         models::{brain, routing::build_models},
@@ -358,7 +358,7 @@ async fn still_receipts_are_metadata_only_and_never_fold_into_memory_or_replay()
     use std::{sync::Arc, time::Duration};
 
     // Exercise real memory loading without changing the test runner's home.
-    const CHILD: &str = "DESKDIVE_STILL_TEST_HOME";
+    const CHILD: &str = "RUSTYSKY_STILL_TEST_HOME";
     let Some(home) = std::env::var_os(CHILD) else {
         let home = tempfile::tempdir().unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -379,7 +379,7 @@ async fn still_receipts_are_metadata_only_and_never_fold_into_memory_or_replay()
     assert_eq!(std::env::home_dir().unwrap(), root);
     let mut cfg = AppConfig::default();
     cfg.memory.enabled = true;
-    let store = MemoryStore::new(root.join(".config/deskdive"), &cfg.memory.profile).unwrap();
+    let store = MemoryStore::new(root.join(".config/rustysky"), &cfg.memory.profile).unwrap();
     let reference = store
         .replace(store.load().unwrap().revision, "local reference")
         .unwrap();

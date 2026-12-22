@@ -332,7 +332,7 @@ impl TempShot {
             .map(PathBuf::from)
             .filter(|path| path.is_dir())
             .unwrap_or_else(std::env::temp_dir);
-        let dir = base.join(format!("deskdive-shot-{}", uuid::Uuid::new_v4()));
+        let dir = base.join(format!("rustysky-shot-{}", uuid::Uuid::new_v4()));
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(&dir)
@@ -570,8 +570,8 @@ fn kwin_timeout() -> DesktopError {
 
 fn kwin_unauthorized_error(error: &zbus::Error) -> DesktopError {
     DesktopError::Unavailable(format!(
-        "KWin ScreenShot2 did not authorize DeskDive ({}); run \
-         `deskdive register` to install ~/.local/share/applications/deskdive.desktop \
+        "KWin ScreenShot2 did not authorize RustySky ({}); run \
+         `rustysky register` to install ~/.local/share/applications/rustysky.desktop \
          with X-KDE-DBUS-Restricted-Interfaces={KWIN_INTERFACE}",
         kwin_dbus_error(error)
     ))
@@ -2255,7 +2255,7 @@ mod tests {
 
     #[test]
     fn a_missing_command_is_reported_as_not_found() {
-        let mut command = std::process::Command::new("deskdive-no-such-tool");
+        let mut command = std::process::Command::new("rustysky-no-such-tool");
         let error = output_within(&mut command, Duration::from_secs(1)).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
@@ -2878,7 +2878,7 @@ mod portal {
         let closed = signals(&bus, SESSION, "Closed")
             .await
             .map_err(unavailable)?;
-        let token = || Variant::from(format!("deskdive_{}", uuid::Uuid::new_v4().simple()));
+        let token = || Variant::from(format!("rustysky_{}", uuid::Uuid::new_v4().simple()));
         let options = HashMap::from([("handle_token", token()), ("session_handle_token", token())]);
         let mut created = request(&bus, &mut responses, "CreateSession", &options).await?;
         // The portal returns a string here, but subsequent calls require 'o'.
@@ -3159,7 +3159,7 @@ mod portal {
             let cancel = stop.clone();
             let (ready, started) = mpsc::sync_channel(1);
             let worker = std::thread::Builder::new()
-                .name("deskdive-screencast".into())
+                .name("rustysky-screencast".into())
                 .spawn(move || {
                     let result = capture_runtime()
                         .and_then(|rt| rt.block_on(run(&shared, &cancel, &ready, restore_token)));
@@ -3340,7 +3340,7 @@ mod portal {
             use std::os::unix::fs::PermissionsExt;
             use std::sync::atomic::{AtomicBool, Ordering};
             use tokio::io::AsyncWriteExt;
-            const CHILD: &str = "DESKDIVE_TEST_PRIVATE_PORTAL";
+            const CHILD: &str = "RUSTYSKY_TEST_PRIVATE_PORTAL";
             if std::env::var_os(CHILD).is_none() {
                 let dir = tempfile::tempdir().unwrap();
                 for (name, script) in [

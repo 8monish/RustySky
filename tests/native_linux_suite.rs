@@ -1,6 +1,6 @@
 #![cfg(all(target_os = "linux", feature = "wayland"))]
 
-use deskdive::desktop;
+use rustysky::desktop;
 use futures::StreamExt;
 use std::{
     io::{Read, Write},
@@ -189,7 +189,7 @@ mod physical {
 
 #[tokio::test]
 async fn wayland_evdev_requires_explicit_session_opt_in() {
-    let config = deskdive::config::ControlSettings::default();
+    let config = rustysky::config::ControlSettings::default();
     assert!(!config.wayland_monitor);
     for mut stream in [
         physical::events(),
@@ -246,7 +246,7 @@ fn doctor(advertise: bool) -> serde_json::Value {
         "[routing]\nspeech='disabled'\nbrain='disabled'\nmotor='direct'\nverify='os'\n",
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_deskdive"))
+    let output = Command::new(env!("CARGO_BIN_EXE_rustysky"))
         .env_clear()
         .env("HOME", dir.path())
         .env("PATH", dir.path())
@@ -291,7 +291,7 @@ fn doctor_distinguishes_layer_shell_from_capture_and_input() {
 
 #[test]
 fn black_wayland_frame_does_not_blame_xwayland() {
-    use deskdive::desktop::wayland::WaylandDesktop;
+    use rustysky::desktop::wayland::WaylandDesktop;
     let mut image = image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 0, 255]));
     let hint = WaylandDesktop::blank_capture_diagnostic(&image).unwrap();
     assert!(hint.contains("monitor") && !hint.contains("XWayland"));
@@ -306,7 +306,7 @@ fn register_refreshes_plasma_5_cache_when_only_kf5_is_installed() {
     let cache = home.path().join("kbuildsycoca5");
     std::fs::write(&cache, "#!/bin/sh\necho \"$@\" > \"$HOME/refresh\"\n").unwrap();
     std::fs::set_permissions(&cache, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_deskdive"))
+    let output = Command::new(env!("CARGO_BIN_EXE_rustysky"))
         .env_clear()
         .env("HOME", home.path())
         .env("PATH", home.path())

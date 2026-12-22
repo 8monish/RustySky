@@ -31,7 +31,7 @@ use super::*;
 use gdi::{Dib, PhysicalPixels};
 pub(crate) use input::{ReviewScrollHit, is_own_input, take_overlay_press, take_overlay_wheel};
 
-pub(crate) const PILL_PROPERTY: PCWSTR = w!("DeskDive.Pill");
+pub(crate) const PILL_PROPERTY: PCWSTR = w!("RustySky.Pill");
 /// Published by the HUD only for a displayed scrollable trusted card.
 /// Clear on hide, replacement or withdrawal. Ordinary Pill and Panel hits never qualify.
 pub(crate) static REVIEW_SCROLL_HIT: Mutex<Option<ReviewScrollHit>> = Mutex::new(None);
@@ -172,7 +172,7 @@ impl Drop for CaptureGuard {
 }
 
 pub(crate) fn reserve_clean_capture() -> io::Result<CaptureGuard> {
-    let handle = unsafe { CreateMutexW(null(), 0, w!("Local\\DeskDive.PassiveAnnotations")) };
+    let handle = unsafe { CreateMutexW(null(), 0, w!("Local\\RustySky.PassiveAnnotations")) };
     if handle.is_null() {
         return Err(io::Error::last_os_error());
     }
@@ -182,7 +182,7 @@ pub(crate) fn reserve_clean_capture() -> io::Result<CaptureGuard> {
         WAIT_OBJECT_0 | WAIT_ABANDONED => Ok(CaptureGuard(handle)),
         WAIT_TIMEOUT => Err(io::Error::new(
             io::ErrorKind::WouldBlock,
-            "Clean capture unavailable while another DeskDive window or capture is active",
+            "Clean capture unavailable while another RustySky window or capture is active",
         )),
         _ => Err(io::Error::last_os_error()),
     }

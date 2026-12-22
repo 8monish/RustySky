@@ -1,4 +1,4 @@
-use deskdive::daemon::*;
+use rustysky::daemon::*;
 #[tokio::test]
 async fn a_late_release_cannot_displace_the_controller_after_pause_and_resume() {
     let dir = tempfile::tempdir().unwrap();
@@ -26,7 +26,7 @@ async fn a_late_release_cannot_displace_the_controller_after_pause_and_resume() 
     let action = IpcRequest::Submit {
         envelope: support::envelope(&control.status().await.unwrap()),
         owner: Some(GrantOwner::Mcp),
-        update: deskdive::control::Update::Ready(deskdive::control::Action::Text("draft".into())),
+        update: rustysky::control::Update::Ready(rustysky::control::Action::Text("draft".into())),
     };
     assert_eq!(
         server.request(action.clone()).await,
@@ -37,19 +37,19 @@ async fn a_late_release_cannot_displace_the_controller_after_pause_and_resume() 
     control.release_grant(second.id).await.unwrap();
     assert!(matches!(
         server.request(action).await,
-        IpcResponse::Submitted(deskdive::host::SubmissionOutcome::Applied { .. })
+        IpcResponse::Submitted(rustysky::host::SubmissionOutcome::Applied { .. })
     ));
 }
 
 // Keep process-global home changes out of the test runner and its other tests.
 fn isolated_home(name: &str) -> bool {
-    if std::env::var("DESKDIVE_HOME_TEST").as_deref() == Ok(name) {
+    if std::env::var("RUSTYSKY_HOME_TEST").as_deref() == Ok(name) {
         return true;
     }
     let home = tempfile::tempdir().unwrap();
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", name, "--test-threads=1", "-q"])
-        .env("DESKDIVE_HOME_TEST", name)
+        .env("RUSTYSKY_HOME_TEST", name)
         .env("HOME", home.path())
         .env("USERPROFILE", home.path())
         .output()
@@ -65,7 +65,7 @@ mod uplink_tests {
     #[cfg(unix)]
     pub(super) mod wire {
         use super::*;
-        use deskdive::{
+        use rustysky::{
             control::CommandOutcome,
             daemon::{AgentPermissionDecision as Decision, JobRef, UplinkAdaptor, UplinkEvent},
         };
@@ -148,7 +148,7 @@ send(type="finished",job_ref=job,outcome="planned")
 
         #[tokio::test]
         async fn codex_steers_the_active_turn_and_ignores_other_turns() {
-            let preset = deskdive::daemon::local_stream::codex_app_server();
+            let preset = rustysky::daemon::local_stream::codex_app_server();
             assert_eq!(preset.argv, ["app-server"]);
             assert!(!preset.enabled);
             let (_dir, agent) = agent(
@@ -336,7 +336,7 @@ rpc(id=again["id"],result={"stopReason":"end_turn"})
         }
     }
 
-    use deskdive::{
+    use rustysky::{
         config::{UplinkConfig, UplinkKind},
         daemon::{acp::AcpPreset, uplink::from_config},
     };
@@ -382,7 +382,7 @@ rpc(id=again["id"],result={"stopReason":"end_turn"})
     }
 }
 
-use deskdive::{
+use rustysky::{
     config::{AppConfig, persist::save_runtime_settings},
     control::{ActionPacing, ExecutionMode},
 };
@@ -413,7 +413,7 @@ fn save_preserves_comments_and_provider_references_and_refuses_secrets() {
 
 #[path = "control_support.rs"]
 pub mod support;
-use deskdive::{
+use rustysky::{
     config::RecordingSettings,
     overlay::{FakeOverlay, panel::PanelAction},
     recording::{FakeRecordingBackend, RecordingController, RecordingState},
@@ -444,7 +444,7 @@ fn recorder(dir: &std::path::Path, backend: FakeRecordingBackend) -> RecordingCo
     )
 }
 
-use deskdive::{
+use rustysky::{
     overlay::panel::QuickPanel,
     tray::{TrayAvailability, TrayHost},
 };
@@ -491,7 +491,7 @@ async fn recording_notifications_reuse_the_panel_until_a_settings_change() {
         let mut expected = panels.borrow_and_update().clone();
         assert!(expected.recording.include_hud);
         // A fresh skin scan would see the new pack on the next watch notification.
-        let skin = deskdive::config::default_config_dir()
+        let skin = rustysky::config::default_config_dir()
             .unwrap()
             .join("skins/testpack");
         std::fs::create_dir_all(&skin).unwrap();
@@ -563,7 +563,7 @@ async fn recording_ipc_and_panel_share_one_optional_controller() {
 
 #[tokio::test]
 async fn recording_requests_pick_up_saved_preferences_without_restarting() {
-    use deskdive::config::persist::save_recording_settings;
+    use rustysky::config::persist::save_recording_settings;
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
@@ -622,7 +622,7 @@ async fn recording_requests_pick_up_saved_preferences_without_restarting() {
 
 #[tokio::test]
 async fn shutdown_revokes_control_and_releases_inputs_before_recording_finishes() {
-    use deskdive::control::SessionState;
+    use rustysky::control::SessionState;
     use std::time::Duration;
     let dir = tempfile::tempdir().unwrap();
     let io = Arc::new(support::Harness::default());
@@ -681,7 +681,7 @@ async fn default_ipc_socket_serves_short_and_long_homes() {
         path::PathBuf,
     };
 
-    if let Some(expected) = env::var_os("DESKDIVE_TEST_SOCKET") {
+    if let Some(expected) = env::var_os("RUSTYSKY_TEST_SOCKET") {
         let endpoint = default_ipc_endpoint();
         assert_eq!(endpoint, PathBuf::from(expected));
         let server = resident(&env::home_dir().unwrap()).await;
@@ -711,12 +711,12 @@ async fn default_ipc_socket_serves_short_and_long_homes() {
     fs::create_dir(&public).unwrap();
     fs::set_permissions(&public, fs::Permissions::from_mode(0o777)).unwrap();
 
-    let preferred = long.join(".config/deskdive/run/deskdive.sock");
+    let preferred = long.join(".config/rustysky/run/rustysky.sock");
     let hash = xxhash_rust::xxh3::xxh3_64(preferred.as_os_str().as_encoded_bytes());
     let uid = short.metadata().unwrap().uid();
-    let original = short.join(".config/deskdive/run/deskdive.sock");
-    let xdg = short.join(format!("deskdive-{hash:016x}/daemon.sock"));
-    let fallback = PathBuf::from(format!("/tmp/deskdive-{uid}-{hash:016x}/daemon.sock"));
+    let original = short.join(".config/rustysky/run/rustysky.sock");
+    let xdg = short.join(format!("rustysky-{hash:016x}/daemon.sock"));
+    let fallback = PathBuf::from(format!("/tmp/rustysky-{uid}-{hash:016x}/daemon.sock"));
     let name = "default_ipc_socket_serves_short_and_long_homes";
     for (home, runtime, expected) in [
         (short, Some(short), &original),
@@ -730,7 +730,7 @@ async fn default_ipc_socket_serves_short_and_long_homes() {
         child
             .args(["--exact", name, "--test-threads=1", "-q"])
             .env("HOME", home)
-            .env("DESKDIVE_TEST_SOCKET", expected)
+            .env("RUSTYSKY_TEST_SOCKET", expected)
             .env_remove("XDG_RUNTIME_DIR");
         if let Some(runtime) = runtime {
             child.env("XDG_RUNTIME_DIR", runtime);
@@ -759,7 +759,7 @@ async fn private_socket_recovers_dead_instance_and_shuts_down() {
     };
 
     const TEST: &str = "private_socket_recovers_dead_instance_and_shuts_down";
-    const CONTENDER: &str = "DESKDIVE_TEST_BUSY_SOCKET";
+    const CONTENDER: &str = "RUSTYSKY_TEST_BUSY_SOCKET";
     if let Some(endpoint) = env::var_os(CONTENDER) {
         let dir = tempfile::tempdir().unwrap();
         let error = spawn_ipc_server(endpoint, resident(dir.path()).await).unwrap_err();
@@ -837,7 +837,7 @@ async fn private_socket_recovers_dead_instance_and_shuts_down() {
     assert_eq!(instance.pid, std::process::id());
     assert_eq!(
         instance.protocol_version,
-        deskdive::host::IPC_PROTOCOL_VERSION
+        rustysky::host::IPC_PROTOCOL_VERSION
     );
     assert_eq!(
         client.request(IpcRequest::Shutdown).await.unwrap(),
@@ -876,8 +876,8 @@ async fn settings_are_versioned_and_only_panel_can_relax_mode() {
         server.request(patch(ExecutionMode::Standard)).await,
         IpcResponse::Error { .. }
     ));
-    let runtime = deskdive::config::default_config_dir().unwrap().join("run");
-    let other = deskdive::control::DesktopClaim::try_acquire(&runtime).unwrap();
+    let runtime = rustysky::config::default_config_dir().unwrap().join("run");
+    let other = rustysky::control::DesktopClaim::try_acquire(&runtime).unwrap();
     assert!(
         matches!(server.panel_action(PanelAction::SetMode(ExecutionMode::Standard)).await,
         IpcResponse::Error { code, .. } if code == "busy")
@@ -890,7 +890,7 @@ async fn settings_are_versioned_and_only_panel_can_relax_mode() {
             .await,
         IpcResponse::Settings(_)
     ));
-    assert!(deskdive::control::DesktopClaim::try_acquire(&runtime).is_err());
+    assert!(rustysky::control::DesktopClaim::try_acquire(&runtime).is_err());
     assert_eq!(changes.borrow().revision, 2);
     assert_eq!(
         AppConfig::from_file(dir.path().join("config.toml"))
@@ -920,7 +920,7 @@ async fn memory_is_scoped_private_and_rejects_sensitive_lines() {
         panic!()
     };
     assert_eq!(entries, ["Use large text"]);
-    let path = deskdive::config::default_config_dir()
+    let path = rustysky::config::default_config_dir()
         .unwrap()
         .join("memory/default.md");
     assert!(!dir.path().join("memory").exists());
@@ -953,7 +953,7 @@ async fn memory_is_scoped_private_and_rejects_sensitive_lines() {
         server
             .request(IpcRequest::MemoryForget {
                 profile: None,
-                revision: Some(deskdive::config::MemoryRevision(revision.0 + 1)),
+                revision: Some(rustysky::config::MemoryRevision(revision.0 + 1)),
                 index: 0,
             })
             .await,
@@ -1009,7 +1009,7 @@ async fn stricter_mode_interrupts_a_turn_even_after_client_disconnect() {
         .await;
     assert_eq!(
         control.status().await.unwrap().state,
-        deskdive::control::SessionState::Paused
+        rustysky::control::SessionState::Paused
     );
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while server
@@ -1041,7 +1041,7 @@ async fn stricter_mode_interrupts_a_turn_even_after_client_disconnect() {
 #[cfg(unix)]
 #[tokio::test]
 async fn only_the_active_agent_card_can_authorize_a_job() {
-    use deskdive::{
+    use rustysky::{
         config::{UplinkConfig, UplinkKind},
         control::SessionResetOutcome,
         overlay::{Overlay, OverlayEvent, TrustedPresentation},
@@ -1075,13 +1075,13 @@ rpc(id=again["id"],result={{"stopReason":"end_turn"}})
         },
     );
     let overlay = Arc::new(FakeOverlay::new());
-    let desktop = Arc::new(deskdive::desktop::FakeDesktop::new());
-    let control = deskdive::control::start_control(
+    let desktop = Arc::new(rustysky::desktop::FakeDesktop::new());
+    let control = rustysky::control::start_control(
         support::config(),
         desktop.clone(),
         overlay.clone(),
         None,
-        deskdive::models::routing::build_models(&Default::default()).unwrap(),
+        rustysky::models::routing::build_models(&Default::default()).unwrap(),
     )
     .await
     .unwrap();
@@ -1128,7 +1128,7 @@ rpc(id=again["id"],result={{"stopReason":"end_turn"}})
                 delivery: SteerDelivery::Queued
             })
         );
-        desktop.inject_physical(deskdive::desktop::InputKind::Motion { dx: 90., dy: 30. });
+        desktop.inject_physical(rustysky::desktop::InputKind::Motion { dx: 90., dy: 30. });
         assert_eq!(
             server.control().status().await.unwrap().grant_owner,
             Some(GrantOwner::Uplink)
@@ -1196,7 +1196,7 @@ rpc(id=again["id"],result={{"stopReason":"end_turn"}})
 
 #[tokio::test]
 async fn toggle_mute_silences_and_restores_microphone_state() {
-    use deskdive::control::SessionState;
+    use rustysky::control::SessionState;
     let dir = tempfile::tempdir().unwrap();
     let mut harness = support::Harness::default();
     harness.capabilities.speech_input = true;
@@ -1227,7 +1227,7 @@ async fn toggle_mute_silences_and_restores_microphone_state() {
 
 #[tokio::test]
 async fn mcp_over_ipc_respects_shared_grant_and_readonly_resume() {
-    use deskdive::control::SessionState;
+    use rustysky::control::SessionState;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     struct ServerIpc(DaemonServer);
     impl DaemonIpc for ServerIpc {
@@ -1245,7 +1245,7 @@ async fn mcp_over_ipc_respects_shared_grant_and_readonly_resume() {
     let (srv_r, srv_w) = tokio::io::split(server_io);
     let (cli_r, mut cli_w) = tokio::io::split(client_io);
     let ipc: Arc<dyn DaemonIpc> = Arc::new(ServerIpc(server.clone()));
-    let mcp_task = tokio::spawn(deskdive::mcp::serve_rw_over_ipc(
+    let mcp_task = tokio::spawn(rustysky::mcp::serve_rw_over_ipc(
         ipc,
         BufReader::new(srv_r),
         srv_w,
@@ -1354,14 +1354,14 @@ async fn mcp_over_ipc_respects_shared_grant_and_readonly_resume() {
 
 #[tokio::test]
 async fn priced_turns_persist_individual_costs_and_replayable_click_history() {
-    use deskdive::control::{Action, CommandOrigin, ControlHandle, ControlRuntime, Update};
-    use deskdive::desktop::{MouseButton, NormPoint};
-    use deskdive::models::brain::Usage;
-    use deskdive::models::{
+    use rustysky::control::{Action, CommandOrigin, ControlHandle, ControlRuntime, Update};
+    use rustysky::desktop::{MouseButton, NormPoint};
+    use rustysky::models::brain::Usage;
+    use rustysky::models::{
         Brain, BrainEvent, BrainInput, Ctx, Input, Output, Target,
         routing::{RoutingConfig, build_models},
     };
-    use deskdive::telemetry::{
+    use rustysky::telemetry::{
         TelemetrySink,
         history::{HistoryAction, HistoryDescriptor},
         quote_micro_usd,
@@ -1462,7 +1462,7 @@ async fn priced_turns_persist_individual_costs_and_replayable_click_history() {
             ..Default::default()
         };
         tx.unbounded_send(BrainEvent::Update {
-            envelope: deskdive::control::Envelope {
+            envelope: rustysky::control::Envelope {
                 session_id: ctx.session_id,
                 generation_id: ctx.generation_id,
                 scene_revision: status.scene_revision,
@@ -1545,7 +1545,7 @@ async fn priced_turns_persist_individual_costs_and_replayable_click_history() {
 
 #[tokio::test]
 async fn observe_and_submit_share_the_daemon_session() {
-    use deskdive::control::{Action, Update};
+    use rustysky::control::{Action, Update};
     let dir = tempfile::tempdir().unwrap();
     let server = resident(dir.path()).await;
     let IpcResponse::Observation {
@@ -1583,8 +1583,8 @@ async fn observe_and_submit_share_the_daemon_session() {
     server.control().release_grant(grant.id).await.unwrap();
     assert!(matches!(
         server.request(action).await,
-        IpcResponse::Submitted(deskdive::host::SubmissionOutcome::Applied {
-            verification: deskdive::host::Assessment::NotRequested,
+        IpcResponse::Submitted(rustysky::host::SubmissionOutcome::Applied {
+            verification: rustysky::host::Assessment::NotRequested,
             ..
         })
     ));
@@ -1593,7 +1593,7 @@ async fn observe_and_submit_share_the_daemon_session() {
 #[cfg(unix)]
 #[tokio::test]
 async fn shutdown_drains_active_agent_before_returning() {
-    use deskdive::config::{UplinkConfig, UplinkKind};
+    use rustysky::config::{UplinkConfig, UplinkKind};
     let (dir, _) = uplink_tests::wire::agent(
         UplinkKind::LocalStream,
         r#"
@@ -1700,7 +1700,7 @@ async fn ipc_rejects_forged_requests_and_oversized_frames_before_dispatch() {
 
 #[tokio::test]
 async fn dry_run_submit_over_daemon_ipc_preserves_planned_outcome_for_mcp() {
-    use deskdive::control::ExecutionMode;
+    use rustysky::control::ExecutionMode;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     struct ServerIpc(DaemonServer);
     impl DaemonIpc for ServerIpc {
@@ -1733,7 +1733,7 @@ async fn dry_run_submit_over_daemon_ipc_preserves_planned_outcome_for_mcp() {
     let (srv_r, srv_w) = tokio::io::split(server_io);
     let (cli_r, mut cli_w) = tokio::io::split(client_io);
     let ipc: Arc<dyn DaemonIpc> = Arc::new(ServerIpc(server));
-    let mcp_task = tokio::spawn(deskdive::mcp::serve_rw_over_ipc(
+    let mcp_task = tokio::spawn(rustysky::mcp::serve_rw_over_ipc(
         ipc,
         BufReader::new(srv_r),
         srv_w,
@@ -1794,7 +1794,7 @@ async fn dry_run_submit_over_daemon_ipc_preserves_planned_outcome_for_mcp() {
 #[cfg(unix)]
 #[tokio::test]
 async fn ipc_v2_rejects_v1_mutations_and_keeps_status_compatible() {
-    use deskdive::{daemon::ipc::IpcWireRequest, i18n::Locale};
+    use rustysky::{daemon::ipc::IpcWireRequest, i18n::Locale};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let dir = tempfile::tempdir().unwrap();
     let endpoint = dir.path().join("run/daemon.sock");
@@ -1844,7 +1844,7 @@ async fn ipc_v2_rejects_v1_mutations_and_keeps_status_compatible() {
                 envelope: support::envelope(&before),
                 owner: Some(GrantOwner::Mcp),
                 update: point_move(),
-                options: deskdive::host::SubmitOptions {
+                options: rustysky::host::SubmitOptions {
                     return_observation: true,
                     ..Default::default()
                 },
@@ -1869,8 +1869,8 @@ async fn ipc_v2_rejects_v1_mutations_and_keeps_status_compatible() {
 }
 
 #[cfg(unix)]
-fn point_move() -> deskdive::control::Update {
-    use deskdive::{
+fn point_move() -> rustysky::control::Update {
+    use rustysky::{
         control::{Action, Update},
         desktop::NormPoint,
         models::Target,
@@ -1883,7 +1883,7 @@ fn point_move() -> deskdive::control::Update {
 #[cfg(unix)]
 #[tokio::test]
 async fn status_falls_back_once_when_an_older_v2_daemon_closes_the_stream() {
-    use deskdive::{
+    use rustysky::{
         daemon::ipc::IpcWireRequest,
         host::{Host, HostError, IpcHost, PostAction, SubmissionOutcome, SubmitOptions},
     };
@@ -1971,14 +1971,14 @@ async fn ipc_prompt_does_not_auto_resume_paused_or_terminated_sessions() {
     assert!(matches!(reply, IpcResponse::Error { ref code, .. } if code == "blocked"));
     assert_eq!(
         server.control().status().await.unwrap().state,
-        deskdive::control::SessionState::Paused
+        rustysky::control::SessionState::Paused
     );
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn acp_denies_without_a_surface_and_cancels_on_pause_and_escape() {
-    use deskdive::{
+    use rustysky::{
         config::{UplinkConfig, UplinkKind},
         desktop::InputKind,
         overlay::{NoopOverlay, Overlay},
@@ -2012,16 +2012,16 @@ rpc(id=req["id"],result={{"stopReason":"cancelled"}})
                 argv: vec![script.display().to_string()],
             },
         );
-        let desktop = Arc::new(deskdive::desktop::FakeDesktop::new());
-        let control = deskdive::control::start_control(
-            deskdive::control::ControlConfig {
+        let desktop = Arc::new(rustysky::desktop::FakeDesktop::new());
+        let control = rustysky::control::start_control(
+            rustysky::control::ControlConfig {
                 interrupt_on_external_input: scenario == "external_escape",
                 ..support::config()
             },
             desktop.clone(),
             Arc::new(FakeOverlay::new()),
             None,
-            deskdive::models::routing::build_models(&Default::default()).unwrap(),
+            rustysky::models::routing::build_models(&Default::default()).unwrap(),
         )
         .await
         .unwrap();
@@ -2068,7 +2068,7 @@ rpc(id=req["id"],result={{"stopReason":"cancelled"}})
                         pressed: true,
                     };
                     desktop.inject(
-                        deskdive::desktop::InputSource::ExternalInjected,
+                        rustysky::desktop::InputSource::ExternalInjected,
                         escape.clone(),
                     );
                     if scenario == "escape" {
@@ -2090,7 +2090,7 @@ rpc(id=req["id"],result={{"stopReason":"cancelled"}})
                     assert!(!status.permission_pending);
                     assert_eq!(status.grant_owner, None);
                     if scenario.ends_with("escape") {
-                        use deskdive::control::PauseCause;
+                        use rustysky::control::PauseCause;
                         assert_eq!(
                             status.session.pause_cause,
                             Some(if scenario == "external_escape" {
@@ -2116,7 +2116,7 @@ rpc(id=req["id"],result={{"stopReason":"cancelled"}})
 
 #[tokio::test]
 async fn listening_replays_only_the_requested_timestamp_on_the_canvas() {
-    use deskdive::{
+    use rustysky::{
         control::SessionState,
         overlay::{Overlay, OverlayError, OverlayEvent, PresentationSlot, Scene},
         telemetry::{
@@ -2219,7 +2219,7 @@ async fn listening_replays_only_the_requested_timestamp_on_the_canvas() {
 #[cfg(unix)]
 #[tokio::test]
 async fn ipc_steer_and_progress_keep_the_latest_64_entries_and_one_live_panel_line() {
-    use deskdive::config::{UplinkConfig, UplinkKind};
+    use rustysky::config::{UplinkConfig, UplinkKind};
     let (dir, _) = uplink_tests::wire::agent(
         UplinkKind::LocalStream,
         r#"
@@ -2364,7 +2364,7 @@ send(type="finished",job_ref=job,outcome="completed")
 
 mod passive_watch {
     use super::*;
-    use deskdive::{
+    use rustysky::{
         daemon::watch::Watcher,
         desktop::{DesktopBackend, FakeDesktop, MonitorInfo, Rect},
         models::{decider::Decision, *},
@@ -2466,7 +2466,7 @@ mod passive_watch {
             let decider = Arc::new(Conditions::default());
             let (tx, panels) = watch::channel(QuickPanel::default());
             let plan = RoutePlan::resolve(&app, &Catalog::builtin()).unwrap();
-            let control = deskdive::control::start_control(
+            let control = rustysky::control::start_control(
                 support::config(),
                 desktop.clone(),
                 overlay.clone(),
@@ -2551,7 +2551,7 @@ mod passive_watch {
         assert!(status.watch.last_match_ms.is_some());
         assert_eq!(
             status.session.state,
-            deskdive::control::SessionState::Paused
+            rustysky::control::SessionState::Paused
         );
         assert_eq!(f.desktop.observation_metadata().len(), 1);
         assert_eq!(
@@ -2643,7 +2643,7 @@ mod passive_watch {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_timed_out_steer_reports_uncertain_delivery_and_closes_the_partial_stream() {
-    use deskdive::config::{UplinkConfig, UplinkKind};
+    use rustysky::config::{UplinkConfig, UplinkKind};
     use std::time::Duration;
     let (dir, _) = uplink_tests::wire::agent(
         UplinkKind::LocalStream,
@@ -2718,7 +2718,7 @@ time.sleep(30)
 
 #[tokio::test]
 async fn status_reports_live_voice_device_recovery_and_degraded_states() {
-    use deskdive::audio::{AudioBackend, AudioError, MockAudio, Pcm, VoiceDeviceState};
+    use rustysky::audio::{AudioBackend, AudioError, MockAudio, Pcm, VoiceDeviceState};
     use futures::{future::BoxFuture, stream::BoxStream};
     use std::sync::Mutex;
 

@@ -1,7 +1,7 @@
 #[path = "control_support.rs"]
 pub mod support;
 
-use deskdive::{
+use rustysky::{
     config::AppConfig,
     control::{
         Action, ActionBlock, ActionBlockStep, BlockOutcome, ClaimError, DesktopClaim,
@@ -56,7 +56,7 @@ impl Fixture {
         let path = dir.path().join("run/host.sock");
         #[cfg(windows)]
         let path =
-            std::path::PathBuf::from(format!(r"\\.\pipe\deskdive-test-{}", uuid::Uuid::new_v4()));
+            std::path::PathBuf::from(format!(r"\\.\pipe\rustysky-test-{}", uuid::Uuid::new_v4()));
         let client = Arc::new(LocalIpcClient::new(path));
         let listener = remote.then(|| spawn_ipc_server(client.endpoint(), server.clone()).unwrap());
         let host: Box<dyn Host> = if remote {
@@ -82,7 +82,7 @@ impl Fixture {
             .unwrap()
     }
 
-    async fn submit_scroll(&self, options: SubmitOptions) -> deskdive::host::SubmitReply {
+    async fn submit_scroll(&self, options: SubmitOptions) -> rustysky::host::SubmitReply {
         self.host
             .submit_with_options(
                 Some(GrantOwner::Mcp),
@@ -148,7 +148,7 @@ fn earlier_v2_observations_can_omit_desktop_metadata() {
 
 #[tokio::test]
 async fn ipc_status_limits_only_legacy_replies_to_six_locales() {
-    use deskdive::i18n::Locale;
+    use rustysky::i18n::Locale;
 
     for (locale, legacy_tag) in [
         (Locale::En, "en"),
@@ -241,7 +241,7 @@ async fn observations_rejections_and_lifecycle_share_one_session() {
 
 #[tokio::test]
 async fn ipc_prompts_preserve_terminal_outcomes() {
-    use deskdive::control::CommandOutcome;
+    use rustysky::control::CommandOutcome;
     for (mode, expected) in [
         (ExecutionMode::DryRun, CommandOutcome::Planned),
         (ExecutionMode::Standard, CommandOutcome::Completed),
@@ -261,7 +261,7 @@ async fn ipc_prompts_preserve_terminal_outcomes() {
 
 #[tokio::test]
 async fn ipc_prompt_preserves_applied_unverified_after_lost_capture() {
-    use deskdive::{control::CommandOutcome, models::BrainEvent};
+    use rustysky::{control::CommandOutcome, models::BrainEvent};
     let f = Fixture::start(true, ExecutionMode::Standard).await;
     let host = IpcHost::new(f.client.clone());
     let prompt = host.command(IpcRequest::Prompt {
@@ -367,7 +367,7 @@ async fn review_holds_the_grant_until_physical_resolution() {
 
 #[tokio::test]
 async fn ipc_still_notice_follows_the_review_and_actual_save_without_exporting_media() {
-    use deskdive::models::BrainEvent;
+    use rustysky::models::BrainEvent;
     for success in [true, false] {
         let dir = tempfile::tempdir().unwrap();
         let stills = dir.path().canonicalize().unwrap().join("private-stills");
@@ -413,7 +413,7 @@ async fn ipc_still_notice_follows_the_review_and_actual_save_without_exporting_m
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|s| matches!(s.pill, deskdive::overlay::PillState::Reviewing(_)))
+                .any(|s| matches!(s.pill, rustysky::overlay::PillState::Reviewing(_)))
             {
                 tokio::task::yield_now().await;
             }
@@ -448,7 +448,7 @@ async fn ipc_still_notice_follows_the_review_and_actual_save_without_exporting_m
 
 #[tokio::test]
 async fn ipc_status_forwards_review_pause_cause_until_resume() {
-    use deskdive::control::{PauseCause, ReviewRejection};
+    use rustysky::control::{PauseCause, ReviewRejection};
 
     let f = Fixture::start(true, ExecutionMode::StepConfirm).await;
     let SubmissionOutcome::Reviewing(review) = f.submit(type_once()).await else {
@@ -476,7 +476,7 @@ async fn ipc_status_forwards_review_pause_cause_until_resume() {
 #[tokio::test]
 async fn only_current_status_falls_back_once_on_old_peer_errors() {
     use IpcRequest::{Pause, Status, StatusCurrent};
-    use deskdive::daemon::ipc::IpcWireRequest;
+    use rustysky::daemon::ipc::IpcWireRequest;
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -543,7 +543,7 @@ async fn only_current_status_falls_back_once_on_old_peer_errors() {
 #[cfg(unix)]
 #[tokio::test]
 async fn version_one_cannot_mutate_a_live_v2_session() {
-    use deskdive::daemon::ipc::IpcWireRequest;
+    use rustysky::daemon::ipc::IpcWireRequest;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let f = Fixture::start(true, ExecutionMode::Standard).await;
     let before = f.host.status().await.unwrap();
@@ -624,7 +624,7 @@ async fn timeout_leaves_execution_uncertain_without_retrying_or_starting_an_owne
 #[test]
 fn acting_launch_modes_cannot_bypass_a_live_claim() {
     let dir = tempfile::tempdir().unwrap();
-    let runtime = dir.path().join(".config/deskdive/run");
+    let runtime = dir.path().join(".config/rustysky/run");
     let claim = DesktopClaim::try_acquire(&runtime).unwrap();
     assert!(matches!(
         DesktopClaim::try_acquire(&runtime),
@@ -636,7 +636,7 @@ fn acting_launch_modes_cannot_bypass_a_live_claim() {
         &["mcp", "--headless"],
         &["bench", "--gui", "--output", "unused"],
     ] {
-        let result = std::process::Command::new(env!("CARGO_BIN_EXE_deskdive"))
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_rustysky"))
             .env("HOME", dir.path())
             .env("USERPROFILE", dir.path())
             .env_remove("DISPLAY")
@@ -657,7 +657,7 @@ fn acting_launch_modes_cannot_bypass_a_live_claim() {
             format!("version=1\n[routing]\n[control]\nexecution_mode='{mode}'\n"),
         )
         .unwrap();
-        let result = std::process::Command::new(env!("CARGO_BIN_EXE_deskdive"))
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_rustysky"))
             .env("HOME", dir.path())
             .env("USERPROFILE", dir.path())
             .env_remove("DISPLAY")
@@ -710,20 +710,20 @@ async fn attached_clients_share_the_resident_session_even_headless() {
     use std::process::Stdio;
     use tokio::{io::AsyncWriteExt, process::Command};
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join(".config/deskdive");
+    let root = dir.path().join(".config/rustysky");
     let _claim = DesktopClaim::try_acquire(&root.join("run")).unwrap();
     let io = Arc::new(Harness::default());
     let server = DaemonServer::new(
         io.start().await,
         Arc::new(FakeOverlay::new()),
-        root.join("deskdive.toml"),
+        root.join("rustysky.toml"),
         &AppConfig::default(),
         JsonlLedger::new(root.join("ledger")).unwrap(),
     )
     .unwrap();
-    let task = spawn_ipc_server(root.join("run/deskdive.sock"), server.clone()).unwrap();
+    let task = spawn_ipc_server(root.join("run/rustysky.sock"), server.clone()).unwrap();
     let client = |args: &[&str]| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_deskdive"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rustysky"));
         cmd.args(args)
             .env("HOME", dir.path())
             .env_remove("DISPLAY")
@@ -757,7 +757,7 @@ async fn attached_clients_share_the_resident_session_even_headless() {
         );
         io.brains.lock().unwrap()[0]
             .1
-            .unbounded_send(deskdive::models::BrainEvent::Finished)
+            .unbounded_send(rustysky::models::BrainEvent::Finished)
             .unwrap();
     })
     .await
@@ -801,7 +801,7 @@ async fn a_generic_acknowledgement_cannot_be_reported_as_execution() {
 
 #[tokio::test]
 async fn differential_observation_compares_raw_pixels_focus_and_viewport_before_encoding() {
-    use deskdive::host::ObserveResult;
+    use rustysky::host::ObserveResult;
     for remote in [false, true] {
         let f = Fixture::start(remote, ExecutionMode::Standard).await;
         let ObserveResult::Full(mut full) = f
@@ -875,7 +875,7 @@ async fn differential_observation_compares_raw_pixels_focus_and_viewport_before_
 
 #[tokio::test]
 async fn only_unsupported_observe_since_falls_back_to_legacy_capture() {
-    use deskdive::host::ObserveResult;
+    use rustysky::host::ObserveResult;
     use std::sync::Mutex;
     struct Legacy(&'static str, Mutex<Vec<IpcRequest>>);
     impl DaemonIpc for Legacy {
@@ -966,7 +966,7 @@ async fn only_unsupported_observe_since_falls_back_to_legacy_capture() {
 
 #[tokio::test]
 async fn monitor_roi_ignores_outside_pixels_but_invalidates_on_pointer_or_scale_change() {
-    use deskdive::{
+    use rustysky::{
         desktop::{CaptureRequest, FakeDesktop, InputKind, MonitorInfo},
         host::ObserveResult,
     };
@@ -1043,7 +1043,7 @@ async fn monitor_roi_ignores_outside_pixels_but_invalidates_on_pointer_or_scale_
 
 fn point_scroll() -> Update {
     Update::Ready(Action::Scroll {
-        target: deskdive::models::Target::Point(deskdive::desktop::NormPoint { x: 0.25, y: 0.5 }),
+        target: rustysky::models::Target::Point(rustysky::desktop::NormPoint { x: 0.25, y: 0.5 }),
         delta: 1,
     })
 }
@@ -1097,12 +1097,12 @@ async fn point_options_preserve_assessment_and_return_only_requested_fresh_image
 
 #[tokio::test(start_paused = true)]
 async fn client_managed_review_preserves_the_pin_and_original_deadline() {
-    use deskdive::control::{PauseCause, ReviewRejection};
+    use rustysky::control::{PauseCause, ReviewRejection};
     for post_action in [PostAction::Automatic, PostAction::ClientManaged] {
         for expire in [false, true] {
             let io = Arc::new(Harness::default());
             let control = io
-                .start_with_config(deskdive::control::ControlConfig {
+                .start_with_config(rustysky::control::ControlConfig {
                     execution_mode: ExecutionMode::StepConfirm,
                     ..support::config()
                 })
@@ -1159,7 +1159,7 @@ async fn consecutive_client_scrolls_without_observations_never_reuse_an_old_wind
 }
 
 async fn check_deferred_scrolls(observe_between: bool) {
-    use deskdive::desktop::DesktopBackend;
+    use rustysky::desktop::DesktopBackend;
     let f = Fixture::start(false, ExecutionMode::Standard).await;
     // The automatic action makes progress, leaving its last frame in window A.
     let before = f.io.observe(Default::default()).await.unwrap();
@@ -1188,7 +1188,7 @@ async fn check_deferred_scrolls(observe_between: bool) {
     assert_eq!(status.state, SessionState::Paused);
     assert_eq!(
         status.pause_cause,
-        Some(deskdive::control::PauseCause::NoProgress)
+        Some(rustysky::control::PauseCause::NoProgress)
     );
     assert_eq!(f.io.applied.lock().unwrap().len(), 4);
     f.close().await;
@@ -1244,7 +1244,7 @@ async fn client_managed_still_stops_at_three_and_cannot_waive_review() {
         let status = f.host.status().await.unwrap();
         assert_eq!(
             status.pause_cause,
-            Some(deskdive::control::PauseCause::NoProgress)
+            Some(rustysky::control::PauseCause::NoProgress)
         );
         assert_eq!(status.state, SessionState::Paused);
         assert_eq!(status.grant_owner, None);
@@ -1286,7 +1286,7 @@ async fn failed_compulsory_capture_does_not_allow_a_fourth_action() {
         let status = f.host.status().await.unwrap();
         assert_eq!(
             status.pause_cause,
-            Some(deskdive::control::PauseCause::NoProgress)
+            Some(rustysky::control::PauseCause::NoProgress)
         );
         assert!(matches!(
             f.submit_scroll(options).await.outcome,

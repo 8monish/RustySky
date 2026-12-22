@@ -1,11 +1,11 @@
 [package]
-name = "deskdive"
+name = "rustysky"
 version = "0.4.2"
 edition = "2024"
 rust-version = "1.89"
 description = "Native Rust real-time voice and vision desktop control agent"
-repository = "https://github.com/lymvista/DeskDive"
-homepage = "https://lymvista.github.io/DeskDive/"
+repository = "https://github.com/8monish/rustysky"
+homepage = "https://github.com/8monish/rustysky"
 license = "MIT OR Apache-2.0"
 
 [features]

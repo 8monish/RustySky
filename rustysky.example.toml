@@ -1,6 +1,6 @@
-# DeskDive configuration schema v1.
-# Run with: deskdive run --config deskdive.example.toml
-# Keep credentials in your environment or ~/.config/deskdive/env.
+# RustySky configuration schema v1.
+# Run with: rustysky run --config rustysky.example.toml
+# Keep credentials in your environment or ~/.config/rustysky/env.
 # The selected brain receives commands and screen captures.
 version = 1
 

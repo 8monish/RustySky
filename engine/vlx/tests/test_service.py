@@ -7,7 +7,7 @@ import httpx
 import pytest
 from PIL import Image
 
-from deskdive_vlx import create_app
+from rustysky_vlx import create_app
 
 
 def request(model, method, path, **kwargs):

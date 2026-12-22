@@ -123,3 +123,9 @@ THIRD_PARTY_LICENSES/wlr-protocols-MIT.txt
 THIRD_PARTY_LICENSES/zbus-MIT.txt
 THIRD_PARTY_LICENSES/zocket-MIT.txt
 THIRD_PARTY_LICENSES/hyper-util-MIT.txt
+
+RustySky is a modified version of DeskDive v0.4.2
+(https://github.com/lymvista/DeskDive, commit 50f0b03), used under the
+MIT OR Apache-2.0 licenses. The project was renamed and its interface,
+application mode and settings were changed. RustySky is not affiliated with
+or endorsed by the DeskDive authors or OpenAI.

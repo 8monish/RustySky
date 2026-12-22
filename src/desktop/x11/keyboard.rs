@@ -10,7 +10,7 @@ use x11rb::{
 
 static REPEAT_GAP_MS: LazyLock<AtomicU64> = LazyLock::new(|| {
     AtomicU64::new(
-        std::env::var("DESKDIVE_X11_REPEAT_KEY_GAP_MS")
+        std::env::var("RUSTYSKY_X11_REPEAT_KEY_GAP_MS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(18),

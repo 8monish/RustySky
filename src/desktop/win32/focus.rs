@@ -267,8 +267,8 @@ mod tests {
         };
 
         let pid = std::process::id();
-        let own_title = format!("DeskDiveFocusEnumTest-{pid}");
-        let pill_title = format!("DeskDiveFocusPillTest-{pid}");
+        let own_title = format!("RustySkyFocusEnumTest-{pid}");
+        let pill_title = format!("RustySkyFocusPillTest-{pid}");
         let own = create_window(&own_title);
         let second = create_window(&own_title);
         let pill = create_window(&pill_title);

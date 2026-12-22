@@ -9,7 +9,7 @@ use x11rb::protocol::{
 
 use super::*;
 
-pub(crate) const PILL_ATOM: &[u8] = b"_DESKDIVE_PILL";
+pub(crate) const PILL_ATOM: &[u8] = b"_RUSTYSKY_PILL";
 
 /// Raw events carry a master deviceid and, from XI 2.1, the actual sourceid.
 /// Only XTEST slave devices are synthetic. Unknown IDs count as human input.

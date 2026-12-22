@@ -1,5 +1,5 @@
 use crossterm::event::KeyCode::{self, Backspace, Char, Down, End, Enter, Esc, Home, Up};
-use deskdive::{
+use rustysky::{
     config::{AppConfig, EnvFileStore, PROVIDER_KINDS, QwenRegion, RoleRoute},
     control::{
         ActionPacing, ControlStatus, ExecutionMode, PauseCause, ReviewRejection, SessionState,
@@ -38,7 +38,7 @@ fn screen(term: &Terminal<TestBackend>) -> String {
 async fn probe_draws_then_clears() {
     let desktop = FakeDesktop::new();
     let overlay = FakeOverlay::new();
-    let check = deskdive::cli::dispatch_self_check(&desktop, &overlay);
+    let check = rustysky::cli::dispatch_self_check(&desktop, &overlay);
     let inspect = async {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         let s = overlay.scene().unwrap();
@@ -60,7 +60,7 @@ async fn probe_draws_then_clears() {
 async fn native_display_check() {
     if std::env::var_os("DISPLAY").is_some() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
         let result =
-            deskdive::diagnostics::run_local_self_check(&AppConfig::default(), Default::default())
+            rustysky::diagnostics::run_local_self_check(&AppConfig::default(), Default::default())
                 .await
                 .unwrap();
         assert!(result.captured && result.hud_visible);
@@ -341,7 +341,7 @@ fn terminal_matrix() {
 #[test]
 fn german_models_keeps_the_api_key_status_inline_in_wide_panes() {
     let (_dir, _path, mut app) = fixture(
-        "[providers.shared]\nkind='openai-compat'\nendpoint='http://127.0.0.1:18999/v1'\napi_key_env='DESKDIVE_TUI_SUITE_MISSING'\n",
+        "[providers.shared]\nkind='openai-compat'\nendpoint='http://127.0.0.1:18999/v1'\napi_key_env='RUSTYSKY_TUI_SUITE_MISSING'\n",
     );
     app.settings.locale = Locale::De;
     app.tab = Tab::Models;
@@ -431,7 +431,7 @@ fn live_pause_reasons_follow_the_current_session_only() {
 #[test]
 fn still_notices_are_passive_localized_and_end_with_the_snapshot() {
     use MsgKey::*;
-    use deskdive::control::StillExportNotice as Notice;
+    use rustysky::control::StillExportNotice as Notice;
     let (_dir, _path, mut app) = fixture("[screenshots]\ndir='private-stills'\n");
     connected(&mut app, uuid::Uuid::new_v4(), 1, Locale::De);
     let mut data = app.status.clone().unwrap();
@@ -486,7 +486,7 @@ fn still_notices_are_passive_localized_and_end_with_the_snapshot() {
 
 #[test]
 fn watcher_is_passive_and_localized_in_live() {
-    use deskdive::daemon::WatchState;
+    use rustysky::daemon::WatchState;
     let (_dir, _path, mut app) = fixture("");
     connected(&mut app, uuid::Uuid::new_v4(), 1, Locale::Ru);
     let ru = I18nCatalog::new(Locale::Ru);
@@ -520,7 +520,7 @@ fn watcher_is_passive_and_localized_in_live() {
 
 #[test]
 fn live_and_models_share_one_progress_line_and_a_job_scoped_steer_editor() {
-    use deskdive::daemon::{
+    use rustysky::daemon::{
         JobRef, SteerDelivery, SteerReceipt, UplinkCapabilities, UplinkInfo, UplinkProgressEntry,
         UplinkProgressPage,
     };
@@ -534,7 +534,7 @@ fn live_and_models_share_one_progress_line_and_a_job_scoped_steer_editor() {
     let list = |job| {
         IpcResponse::Uplinks(vec![UplinkInfo {
             name: "codex".into(),
-            kind: deskdive::config::UplinkKind::Acp,
+            kind: rustysky::config::UplinkKind::Acp,
             active_job: Some(job),
             permission_pending: false,
             capabilities: UplinkCapabilities {

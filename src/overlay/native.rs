@@ -229,7 +229,7 @@ impl NativeOverlay {
         let events = Events::default();
         let sink = events.clone();
         let worker = thread::Builder::new()
-            .name("deskdive-overlay".into())
+            .name("rustysky-overlay".into())
             .spawn(move || {
                 let windows = match create() {
                     Ok(w) => w,

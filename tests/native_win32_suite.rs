@@ -1,11 +1,11 @@
-use deskdive::{i18n, overlay, tray};
+use rustysky::{i18n, overlay, tray};
 #[path = "control_support.rs"]
 pub mod support;
 #[path = "../src/tray/win32.rs"]
 pub mod win32;
 use tray::TrayAvailability::{Available, Unavailable};
 
-use deskdive::desktop::{
+use rustysky::desktop::{
     Rect,
     win32_plan::{self, Keys},
 };
@@ -14,7 +14,7 @@ use deskdive::desktop::{
 // Supply only the WinUser.h constants needed by the portable hook decoder here.
 #[cfg(not(windows))]
 mod input {
-    use deskdive::desktop::{F8Edge, InputEvent, InputKind, InputSource, Rect};
+    use rustysky::desktop::{F8Edge, InputEvent, InputKind, InputSource, Rect};
 
     const VK_ESCAPE: u16 = 0x1b;
     const VK_F8: u16 = 0x77;
@@ -105,7 +105,7 @@ fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
 
 #[tokio::test(start_paused = true)]
 async fn cropped_mixed_dpi_actions_land_on_the_observed_monitor_after_sendinput_scaling() {
-    use deskdive::desktop::{
+    use rustysky::desktop::{
         CaptureRequest, DesktopBackend, FakeDesktop, InputKind, MonitorInfo, MouseButton,
         NormPoint, Primitive,
     };
@@ -273,7 +273,7 @@ fn explorer_restart_republishes_registration_and_menu_uses_latest_locale() {
 
 #[test]
 fn tray_recording_entry_tracks_the_acknowledged_snapshot() {
-    use deskdive::recording::RecordingState::*;
+    use rustysky::recording::RecordingState::*;
     use overlay::PanelAction::*;
     let mut panel = overlay::panel::QuickPanel::default();
     panel.settings.locale = i18n::Locale::Ru;
@@ -378,7 +378,7 @@ fn layered_window_swaps_red_blue_once_and_preserves_coverage() {
 
 mod capture {
     use super::{overlay, rect, support::Harness};
-    use deskdive::{
+    use rustysky::{
         bench::BenchSession,
         daemon::{LocalIpcClient, watch::Watcher},
         desktop::{CaptureRequest, DesktopBackend, FakeDesktop, MonitorInfo},
@@ -520,8 +520,8 @@ mod capture {
         let remote = IpcHost::new(Arc::new(LocalIpcClient::new("unused")));
         let desktop: &dyn DesktopBackend = &io;
         #[cfg(windows)]
-        let external = std::env::var_os("DESKDIVE_TEST_FOREIGN_HUD")
-            .map(|_| deskdive::desktop::Win32Desktop::new().unwrap());
+        let external = std::env::var_os("RUSTYSKY_TEST_FOREIGN_HUD")
+            .map(|_| rustysky::desktop::Win32Desktop::new().unwrap());
         #[cfg(windows)]
         let desktop = external
             .as_ref()
@@ -535,8 +535,8 @@ mod capture {
             io.fail_capture.store(true, Ordering::Relaxed);
             assert!(matches!(
                 session.capture(desktop).await,
-                Err(deskdive::bench::BenchError::Desktop(
-                    deskdive::desktop::DesktopError::Unavailable(_)
+                Err(rustysky::bench::BenchError::Desktop(
+                    rustysky::desktop::DesktopError::Unavailable(_)
                 ))
             ));
         }
@@ -545,7 +545,7 @@ mod capture {
     #[cfg(windows)]
     mod native {
         use super::*;
-        use deskdive::{
+        use rustysky::{
             desktop::{Observation, Win32Desktop},
             overlay::{
                 CaptureStrategy, ConfirmPreview, HudContext, HudOptions, HudPresentation,
@@ -573,7 +573,7 @@ mod capture {
             core::w,
         };
 
-        // Independent screen reader. Deliberately bypass the DeskDive capture
+        // Independent screen reader. Deliberately bypass the RustySky capture
         // guard so this can see the same layered pixels as an external client.
         fn external(x: i32, y: i32) -> [u8; 3] {
             unsafe {
@@ -612,7 +612,7 @@ mod capture {
             unsafe {
                 let mut hwnd = null_mut();
                 loop {
-                    hwnd = FindWindowExW(null_mut(), hwnd, w!("DeskDive.Layer"), null());
+                    hwnd = FindWindowExW(null_mut(), hwnd, w!("RustySky.Layer"), null());
                     if hwnd.is_null() {
                         break;
                     }
@@ -628,7 +628,7 @@ mod capture {
                     } else {
                         exposed += 1;
                         assert_eq!(affinity, WDA_NONE);
-                        assert!(GetPropW(hwnd, w!("DeskDive.Pill")).is_null());
+                        assert!(GetPropW(hwnd, w!("RustySky.Pill")).is_null());
                         let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
                         assert_ne!(style & WS_EX_TRANSPARENT, 0);
                         assert_ne!(style & WS_EX_NOACTIVATE, 0);
@@ -683,7 +683,7 @@ mod capture {
             // The child has neither the visibility callback nor a HUD snapshot.
             let child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "capture::observe_only_and_attached_bench_propagate_native_capture_unavailability"])
-                .env("DESKDIVE_TEST_FOREIGN_HUD", "1")
+                .env("RUSTYSKY_TEST_FOREIGN_HUD", "1")
                 .output().unwrap();
             assert!(
                 child.status.success()
