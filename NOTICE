@@ -1,3 +1,15 @@
+RustySky
+Copyright (c) 2026 8monish
+
+RustySky is a modified version of DeskDive v0.4.2
+(https://github.com/lymvista/DeskDive, commit 50f0b03), used under the
+MIT OR Apache-2.0 licenses. The project was renamed and its interface,
+application mode and settings were changed. RustySky is not affiliated with
+or endorsed by the DeskDive authors or OpenAI.
+
+The notices below come from DeskDive and still apply, except where they name
+RustySky's own additions.
+
 DeskDive
 
 Design and protocol credits
@@ -91,26 +103,11 @@ Copyright (c) 2017 Drew DeVault
 https://gitlab.freedesktop.org/wlroots/wlr-protocols
 Wayland layer-shell protocol definition in protocols/wlr-layer-shell-unstable-v1.xml. MIT.
 
-Bundled web fonts (site/assets/fonts)
--------------------------------------
-JetBrains Mono
-Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
-SIL Open Font License 1.1.
-
-Plus Jakarta Sans
-Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
-SIL Open Font License 1.1.
-
-Space Grotesk
-Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)
-SIL Open Font License 1.1.
-
 License texts
 -------------
 THIRD_PARTY_LICENSES/Apache-2.0.txt applies to opendyv, open-skydive,
 OPENDIVE, Steelman-Labs/dexter, self_cell and r-efi as indicated above.
-THIRD_PARTY_LICENSES/OFL-1.1.txt applies to JetBrains Mono, Plus Jakarta Sans,
-and Space Grotesk under site/assets/fonts/.
+THIRD_PARTY_LICENSES/OFL-1.1.txt applies to Noto Emoji, listed under egui below.
 THIRD_PARTY_LICENSES/open-skydive-MIT.txt
 THIRD_PARTY_LICENSES/freefall-MIT.txt
 THIRD_PARTY_LICENSES/crossterm-MIT.txt
@@ -130,9 +127,3 @@ https://github.com/emilk/egui
 Toolkit of the settings window. MIT OR Apache-2.0. It bundles the Ubuntu
 (UFL-1.0), Noto Emoji (OFL-1.1), Hack and emoji-icon-font typefaces. Their
 licenses are in THIRD_PARTY_LICENSES.
-
-RustySky is a modified version of DeskDive v0.4.2
-(https://github.com/lymvista/DeskDive, commit 50f0b03), used under the
-MIT OR Apache-2.0 licenses. The project was renamed and its interface,
-application mode and settings were changed. RustySky is not affiliated with
-or endorsed by the DeskDive authors or OpenAI.

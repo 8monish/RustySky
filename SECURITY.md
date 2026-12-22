@@ -22,8 +22,8 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 ### Roles and responsibilities
 
-- **Committers and Reviewers**: `@lymvista` (all external pull requests are reviewed before merge).
-- **Approvers**: `@lymvista` (every release signing request requires manual approval).
+- **Committers and Reviewers**: `@8monish` (all external pull requests are reviewed before merge).
+- **Approvers**: `@8monish` (every release signing request requires manual approval).
 
 All signing and source repository accounts require multi-factor authentication (MFA). Only release artifacts built directly from public source in this repository via GitHub Actions (`.github/workflows/release.yml`) are submitted for signing.
 
