@@ -116,7 +116,7 @@ These preferences can be changed persistently in `rustysky ui` (`4 System`) or b
 - `[control.speech_eot]` (optional external HTTP end-of-turn sidecar):
   - `enabled`: `false` by default; optional `endpoint`, `timeout_ms`, and `threshold` (`0.0` to `1.0`).
 - Per-provider `[providers.<name>]` fields:
-  - `timeout_secs`: optional positive integer (`>= 1`).
+  - `timeout_secs`: optional positive integer (`>= 1`). HTTP models are asked again up to twice after a rate limit, an overload (HTTP 500, 502 to 504, 529) or a broken connection, unless part of the reply has already arrived.
   - `vision_max_edge`: optional positive pixel limit (`>= 1`); HTTP Brain defaults to `1280` without upscaling.
   - `vision_detail`: optional image detail (`auto`, `low`, `high`, or `original`); Gemini Live maps `low`/`high` to `mediaResolution`, which trades image tokens for detail.
   - `http_headers`: optional map of non-secret public HTTP headers sent on HTTP model and transcription requests only (never sent on proxy handshakes or WebSocket upgrades).

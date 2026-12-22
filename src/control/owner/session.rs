@@ -114,7 +114,7 @@ impl Owner {
             .retire_session(&self.status.session_id)
             .await;
         self.status.session_id = Uuid::new_v4().to_string();
-        self.status.pause_cause = None;
+        self.clear_pause();
         self.client_observation = None;
         self.capture_request = self.config.capture.clone();
         if next_state == Ready {
@@ -145,7 +145,7 @@ impl Owner {
                 self.authority.reactivate();
                 self.progress = gate::ProgressGuard::default();
                 self.status.state = Ready;
-                self.status.pause_cause = None;
+                self.clear_pause();
             }
             Ready | Listening | Running => {}
         }
@@ -173,7 +173,7 @@ impl Owner {
             self.authority.reactivate();
             self.progress = gate::ProgressGuard::default();
             self.status.state = Ready;
-            self.status.pause_cause = None;
+            self.clear_pause();
             self.listen();
             self.present().await?;
         }
@@ -259,14 +259,22 @@ impl Owner {
         let _ = self.events.send(SessionEvent::Error(error.to_string()));
     }
 
+    fn clear_pause(&mut self) {
+        self.status.pause_cause = None;
+        self.status.failure = None;
+    }
+
     pub(super) async fn pause_with_error(&mut self, error: impl std::fmt::Display) {
-        self.report_error(error);
+        let error = error.to_string();
+        self.report_error(&error);
+        self.status.failure = Some(error);
         self.record_outcome(CommandOutcome::Failed);
         let _ = self.interrupt(Paused).await;
     }
 
     pub(super) async fn pause_for(&mut self, cause: PauseCause) -> Result<(), ControlError> {
         self.status.pause_cause = Some(cause);
+        self.status.failure = None;
         self.interrupt(Paused).await
     }
 
@@ -302,7 +310,7 @@ impl Owner {
         self.status.scene_revision += 1;
         self.status.state = state;
         if state != Paused {
-            self.status.pause_cause = None;
+            self.clear_pause();
         }
         self.status.review_id = None;
         self.still_notice = None;
@@ -572,6 +580,7 @@ impl Owner {
                 Uuid::parse_str(&self.status.session_id).expect("owner-generated session UUID");
             let turn_id = self.turn_id;
             let state = self.status.state;
+            let cause = self.status.pause_cause.filter(|_| state == Paused);
             let finished = Instant::now();
             tokio::task::spawn_blocking(move || {
                 if has_usage {
@@ -596,6 +605,7 @@ impl Owner {
                         generation_id: turn.generation_id,
                         turn_id,
                         state,
+                        cause,
                         elapsed_ms: finished.duration_since(turn.started).as_millis() as u64,
                         steps: crate::telemetry::history::HistorySteps::try_from(turn.steps)
                             .expect("monotonic owner history"),

@@ -2183,6 +2183,7 @@ async fn listening_replays_only_the_requested_timestamp_on_the_canvas() {
                 generation_id: 1,
                 turn_id: timestamp_ms,
                 state: SessionState::Listening,
+                cause: None,
                 elapsed_ms: 10,
                 steps: vec![step].try_into().unwrap(),
             }))

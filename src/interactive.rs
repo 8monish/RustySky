@@ -173,14 +173,15 @@ pub async fn run(
     Ok(())
 }
 
-async fn show_attached(host: &IpcHost) -> Result<(), Error> {
+/// Returns the error that paused the session, if one did.
+async fn show_attached(host: &IpcHost) -> Result<Option<String>, Error> {
     let status = host.daemon_status().await?;
     show(
         status.session.state,
         status.session.pause_cause,
         status.settings.locale,
     );
-    Ok(())
+    Ok(status.session.failure)
 }
 
 /// IPC v2 returns a terminal acknowledgement per prompt. Closing the console
@@ -209,7 +210,10 @@ pub async fn attached(host: &IpcHost, prompt: Option<String>) -> Result<(), Erro
                 let outcome = host.command(IpcRequest::Prompt { text: line }).await;
                 let status = show_attached(host).await;
                 match outcome? {
-                    Some(CommandOutcome::Failed) => return Err("Command failed".into()),
+                    Some(CommandOutcome::Failed) => {
+                        let reason = status.ok().flatten();
+                        return Err(reason.unwrap_or_else(|| "Command failed".into()).into());
+                    }
                     Some(CommandOutcome::Cancelled | CommandOutcome::Stopped) => {
                         return Err("Command cancelled".into());
                     }

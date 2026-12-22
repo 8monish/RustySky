@@ -226,6 +226,7 @@ impl Owner {
                 execution_epoch: ExecutionEpoch(1),
                 grant_owner: None,
                 pause_cause: None,
+                failure: None,
             },
             token: CancellationToken::new(),
             job: None,
@@ -343,6 +344,7 @@ impl Owner {
                         self.status.pause_cause = Some(PauseCause::Review(ReviewRejection::Expired));
                         "Confirmation expired. The action was cancelled.".into()
                     } else {
+                        self.status.pause_cause = Some(PauseCause::ModelFailed);
                         ModelError::DeadlineExceeded.to_string()
                     };
                     self.pause_with_error(reason).await;

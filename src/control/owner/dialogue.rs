@@ -1230,6 +1230,10 @@ impl Owner {
                 return;
             }
             Err(error) => {
+                // An action already waiting for a decision is withdrawn instead.
+                if self.pending.is_none() {
+                    self.status.pause_cause = Some(PauseCause::ModelFailed);
+                }
                 self.brain_error(error).await;
                 return;
             }

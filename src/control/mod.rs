@@ -428,6 +428,8 @@ pub enum PauseCause {
     ExternalInput,
     MonitorLost,
     NoProgress,
+    /// The model did not answer, or its answer could not be used.
+    ModelFailed,
     Review(ReviewRejection),
 }
 
@@ -454,6 +456,7 @@ impl PauseCause {
             Self::ExternalInput => PauseExternalInput,
             Self::MonitorLost => PauseMonitorLost,
             Self::NoProgress => PauseNoProgress,
+            Self::ModelFailed => PauseModelFailed,
             Self::Review(reason) => match reason {
                 FocusChanged => ReviewFocusChanged,
                 DisplayChanged => ReviewDisplayChanged,
@@ -483,6 +486,10 @@ pub struct ControlStatus {
     pub grant_owner: Option<GrantOwner>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause_cause: Option<PauseCause>,
+    /// The error that paused this session. Model errors carry a status and a
+    /// checked label, never the provider's own text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
 }
 
 #[derive(Clone, Debug)]

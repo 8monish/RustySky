@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::control::SessionState;
+use crate::control::{PauseCause, SessionState};
 use crate::desktop::NormPoint;
 
 /// Numeric on the wire. Unknown versions require an explicit decoder.
@@ -137,6 +137,8 @@ pub struct HistoryRecord {
     pub generation_id: u64,
     pub turn_id: u64,
     pub state: SessionState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<PauseCause>,
     pub elapsed_ms: u64,
     #[serde(default, skip_serializing_if = "HistorySteps::is_empty")]
     pub steps: HistorySteps,

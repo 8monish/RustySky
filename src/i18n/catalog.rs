@@ -3943,6 +3943,16 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
             "Три действия подряд не дали результата; работа на паузе.",
             "Nach drei wirkungslosen Aktionen pausiert.",
         ],
+        PauseModelFailed => [
+            "The AI model did not answer.",
+            "AI 模型没有回应。",
+            "AI モデルが応答しませんでした。",
+            "AI 모델이 응답하지 않았습니다.",
+            "El modelo de IA no respondió.",
+            "O modelo de IA não respondeu.",
+            "Модель ИИ не ответила.",
+            "Das KI-Modell hat nicht geantwortet.",
+        ],
         ReviewFocusChanged => [
             "Active app or focused window changed.",
             "当前应用或焦点窗口已变化。",
@@ -7878,6 +7888,16 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
             "Sem avanco apos tres acoes sem efeito.",
             "Tri deistviya podryad ne dali rezultata; rabota na pauze.",
             "Nach drei wirkungslosen Aktionen pausiert.",
+        ],
+        PauseModelFailed => [
+            "The AI model did not answer.",
+            "AI moxing meiyou huiying.",
+            "AI moderu ga outou shimasen deshita.",
+            "AI moderi eungdaphaji anatseumnida.",
+            "El modelo de IA no respondio.",
+            "O modelo de IA nao respondeu.",
+            "Model II ne otvetila.",
+            "Das KI-Modell hat nicht geantwortet.",
         ],
         ReviewFocusChanged => [
             "Active app or focused window changed.",

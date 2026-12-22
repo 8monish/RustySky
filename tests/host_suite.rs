@@ -1538,3 +1538,122 @@ async fn missing_requested_image_preserves_the_applied_receipt_without_replay() 
         f.close().await;
     }
 }
+
+#[tokio::test]
+async fn a_failed_model_call_reaches_the_client_the_status_and_the_history() {
+    use futures::StreamExt;
+    use rustysky::{
+        control::{CommandOutcome, ControlHandle, ControlRuntime, PauseCause},
+        models::{
+            Brain, BrainEvent, BrainInput, Ctx, Input, ModelError, Output,
+            routing::{RoutingConfig, build_models},
+        },
+        telemetry::TelemetrySink,
+    };
+
+    const CLIENT_LIMIT: Duration = Duration::from_millis(100);
+    struct Overloaded;
+    impl Brain for Overloaded {
+        fn open(&self, _: Ctx, _: Input<BrainInput>) -> Output<BrainEvent> {
+            futures::stream::once(async {
+                // Longer than the client waits for any other request.
+                tokio::time::sleep(CLIENT_LIMIT * 3).await;
+                Err(ModelError::Transport("HTTP 503".into()))
+            })
+            .boxed()
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let io = Arc::new(Harness::default());
+    let ledger = Arc::new(JsonlLedger::new(dir.path().join("ledger")).unwrap());
+    let mut models = build_models(&RoutingConfig::default()).unwrap();
+    models.brain = Arc::new(Overloaded);
+    models.speech = io.clone();
+    models.motor = io.clone();
+    models.verify = io.clone();
+    let control = ControlHandle::start_with_runtime(
+        support::config(),
+        io.clone(),
+        io.clone(),
+        None,
+        models,
+        ControlRuntime {
+            start_muted: false,
+            pricing: None,
+            telemetry: Some((
+                ledger.clone() as Arc<dyn TelemetrySink>,
+                "gemini".into(),
+                "fixture".into(),
+            )),
+            session_meter: None,
+            tray: None,
+            handle_panel_locally: false,
+        },
+    )
+    .await
+    .unwrap();
+    let server = DaemonServer::new(
+        control,
+        Arc::new(FakeOverlay::new()),
+        dir.path().join("settings.toml"),
+        &AppConfig::default(),
+        JsonlLedger::new(dir.path().join("ledger")).unwrap(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    let path = dir.path().join("run/host.sock");
+    #[cfg(windows)]
+    let path =
+        std::path::PathBuf::from(format!(r"\\.\pipe\rustysky-test-{}", uuid::Uuid::new_v4()));
+    let client = LocalIpcClient::new(path).with_timeout(CLIENT_LIMIT);
+    let listener = spawn_ipc_server(client.endpoint(), server.clone()).unwrap();
+    let host = IpcHost::new(Arc::new(
+        client.clone().with_timeout(Duration::from_secs(3)),
+    ));
+
+    let outcome = IpcHost::new(Arc::new(client.clone()))
+        .command(IpcRequest::Prompt {
+            text: "describe the screen".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome, Some(CommandOutcome::Failed));
+
+    let paused = host.daemon_status().await.unwrap().session;
+    assert_eq!(paused.state, SessionState::Paused);
+    assert_eq!(paused.pause_cause, Some(PauseCause::ModelFailed));
+    assert_eq!(
+        paused.failure.as_deref(),
+        Some("Model transport failed: HTTP 503")
+    );
+    // A client from before this cause existed could not read it.
+    let IpcResponse::Status(older) = client
+        .clone()
+        .with_timeout(Duration::from_secs(3))
+        .request(IpcRequest::Status)
+        .await
+        .unwrap()
+    else {
+        panic!("expected a status")
+    };
+    assert_eq!(older.session.pause_cause, None);
+
+    let record = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(record) = ledger.history_records(2).unwrap().pop() {
+                return record;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(record.cause, Some(PauseCause::ModelFailed));
+
+    host.resume().await.unwrap();
+    let ready = host.daemon_status().await.unwrap().session;
+    assert_eq!((ready.pause_cause, ready.failure), (None, None));
+    server.cancellation_token().cancel();
+    listener.await.unwrap().unwrap();
+}

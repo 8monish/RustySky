@@ -2806,7 +2806,7 @@ async fn chat_finishes_one_executed_action_and_replays_the_real_result() {
                 assert_eq!(blocks[1]["text"], "discard");
                 assert_eq!(blocks[2]["type"], "image");
                 failed
-                    .respond_with_status("500 Error", "application/json", "{}")
+                    .respond_with_status("400 Bad Request", "application/json", "{}")
                     .await;
             }
             let next = Request::read(&listener).await;
@@ -6251,4 +6251,93 @@ async fn live_pointing_dispatches_mark_and_clear_on_static_pixels_only_in_the_cu
     assert_eq!(results.next().await, Some(receipt));
     assert_eq!(original.get_pixel(40, 30).0, [229, 229, 229, 255]);
     client.abort();
+}
+
+const GEMINI_READY: &str =
+    r#"{"candidates":[{"content":{"parts":[{"text":"ready"}]},"finishReason":"STOP"}]}"#;
+
+#[tokio::test]
+async fn gemini_http_retries_an_overloaded_model_and_a_broken_connection() {
+    let listener = bind().await;
+    let model = brain::build(&profile(&listener, "gemini-http"), None).unwrap();
+    let server = tokio::spawn(async move {
+        let first = Request::read(&listener).await;
+        let body = first.json();
+        first
+            .respond_with_status(
+                "503 Service Unavailable",
+                "application/json",
+                r#"{"error":{"code":503,"message":"private","status":"UNAVAILABLE"}}"#,
+            )
+            .await;
+        let second = Request::read(&listener).await;
+        assert_eq!(second.json(), body);
+        // The headers promise a body that never comes.
+        let mut stream = second.stream;
+        stream
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 90\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        drop(stream);
+        let third = Request::read(&listener).await;
+        assert_eq!(third.json(), body);
+        third.respond("application/json", GEMINI_READY).await;
+    });
+    assert_eq!(
+        run(
+            &*model,
+            vec![frame(1, 4, 4), BrainInput::Text("check".into())]
+        )
+        .await,
+        [BrainEvent::TextDelta("ready".into()), BrainEvent::Finished]
+    );
+    server.await.unwrap();
+    assert_eq!(model.usage().retries, 2);
+}
+
+#[tokio::test]
+async fn gemini_http_reports_a_lasting_overload_and_never_repeats_a_rejected_request() {
+    for (status, attempts, message) in [
+        ("503 Service Unavailable", 3, "HTTP 503"),
+        ("400 Bad Request", 1, "HTTP 400"),
+    ] {
+        let listener = bind().await;
+        let model = brain::build(&profile(&listener, "gemini-http"), None).unwrap();
+        let mut events = model.open(
+            context(),
+            stream::iter([frame(1, 4, 4), BrainInput::Text("check".into())]).boxed(),
+        );
+        let server = async {
+            for _ in 0..attempts {
+                Request::read(&listener)
+                    .await
+                    .respond_with_status(status, "application/json", "{}")
+                    .await;
+            }
+        };
+        let failure = async {
+            loop {
+                match events.next().await {
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => return error,
+                    None => panic!("{status}: the stream ended without an error"),
+                }
+            }
+        };
+        let ((), error) = tokio::join!(server, failure);
+        assert!(
+            matches!(&error, ModelError::Transport(text) if text == message),
+            "{status}: {error:?}"
+        );
+        // A further attempt would wait here with its connection open.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err(),
+            "{status}"
+        );
+        assert_eq!(model.usage().retries, attempts - 1);
+    }
 }

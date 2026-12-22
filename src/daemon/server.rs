@@ -390,6 +390,10 @@ impl DaemonServer {
                             }
                             server.refresh_panel().await;
                         }
+                        // A resident session has no terminal of its own.
+                        Ok(crate::control::SessionEvent::Error(error)) => {
+                            tracing::warn!(%error, "Session error");
+                        }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => server.0.cancel.cancel(),
                         _ => {}
                     }

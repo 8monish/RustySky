@@ -495,35 +495,83 @@ pub struct Records {
     pub done: bool,
 }
 
+/// Whether sending the same request again can help, before any reply text has
+/// reached the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::models) enum Retry {
+    Never,
+    /// The provider asked for fewer requests.
+    Limited,
+    /// The provider is overloaded or restarting, or the connection broke.
+    Unavailable,
+}
+
+impl Retry {
+    fn status(code: u64) -> Self {
+        match code {
+            429 => Self::Limited,
+            // 529 is Anthropic's overloaded status.
+            500 | 502..=504 | 529 => Self::Unavailable,
+            _ => Self::Never,
+        }
+    }
+
+    fn label(label: &str) -> Self {
+        match label {
+            "rate_limit_exceeded" | "rate_limit_error" | "rate_limit" => Self::Limited,
+            "overloaded_error" => Self::Unavailable,
+            _ => label.parse().map_or(Self::Never, Self::status),
+        }
+    }
+
+    /// How long to wait before the given attempt, counted from one.
+    pub fn delay(self, attempt: usize) -> Option<Duration> {
+        let attempt = attempt as u32;
+        match self {
+            Self::Never => None,
+            Self::Limited => Some(Duration::from_millis(100) * attempt),
+            Self::Unavailable => Some(Duration::from_millis(500) * attempt),
+        }
+    }
+}
+
 pub(in crate::models) struct AttemptError {
     pub error: ModelError,
-    pub limited: bool,
+    pub retry: Retry,
 }
 
 impl From<ModelError> for AttemptError {
     fn from(error: ModelError) -> Self {
         Self {
             error,
-            limited: false,
+            retry: Retry::Never,
         }
     }
 }
 
 impl AttemptError {
     pub(in crate::models) fn non_retryable(mut self) -> Self {
-        self.limited = false;
+        self.retry = Retry::Never;
         self
     }
 
     pub(in crate::models) fn provider(error: ModelError, value: &Value) -> Self {
-        let limited = [&value["code"], &value["type"]].iter().any(|v| {
-            v.as_u64() == Some(429)
-                || matches!(
-                    v.as_str(),
-                    Some("429" | "rate_limit_exceeded" | "rate_limit_error" | "rate_limit")
-                )
-        });
-        Self { error, limited }
+        let retry = [&value["code"], &value["type"]]
+            .into_iter()
+            .map(|v| match v.as_str() {
+                Some(label) => Retry::label(label),
+                None => v.as_u64().map_or(Retry::Never, Retry::status),
+            })
+            .find(|retry| *retry != Retry::Never)
+            .unwrap_or(Retry::Never);
+        Self { error, retry }
+    }
+
+    fn interrupted(message: &str) -> Self {
+        Self {
+            error: ModelError::Transport(message.into()),
+            retry: Retry::Unavailable,
+        }
     }
 }
 
@@ -562,13 +610,21 @@ impl Records {
             request_ms = started.elapsed().as_millis(),
             "HTTP request to headers"
         );
-        let response = response.map_err(|_| ModelError::Transport("HTTP request failed".into()))?;
+        let response = response.map_err(|error| {
+            let failure = AttemptError::interrupted("HTTP request failed");
+            // An endpoint that refuses connections is not a passing fault.
+            if error.is_connect() || error.is_builder() {
+                failure.non_retryable()
+            } else {
+                failure
+            }
+        })?;
         trace::http_status(response.status().as_u16());
         if !response.status().is_success() {
-            let limited = response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS;
+            let retry = Retry::status(response.status().as_u16().into());
             return Err(AttemptError {
                 error: http_error(response).await,
-                limited,
+                retry,
             });
         }
         let single = response
@@ -593,7 +649,7 @@ impl Records {
         }
         let mut data = String::new();
         while let Some(line) = self.lines.next().await {
-            let line = line.map_err(|_| ModelError::Transport("HTTP stream interrupted".into()))?;
+            let line = line.map_err(|_| AttemptError::interrupted("HTTP stream interrupted"))?;
             if self.single {
                 data.push_str(&line);
                 data.push('\n');

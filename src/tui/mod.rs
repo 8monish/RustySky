@@ -616,14 +616,19 @@ fn history_line(record: &HistoryRecord, ui: Ui, detail: bool) -> String {
     if detail {
         time.push_str(&format!(".{:03}", record.timestamp_ms % 1000));
     }
-    format!(
+    let mut line = format!(
         "{}  {}  {}  {} ms",
         time,
         ui.text(result),
         ui.text(K::ActivitySteps)
             .replace("{count}", &steps.len().to_string()),
         record.elapsed_ms
-    )
+    );
+    if let Some(cause) = record.cause.filter(|c| *c != PauseCause::Operator) {
+        line.push_str("  ");
+        line.push_str(ui.text(cause.message_key()));
+    }
+    line
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -878,6 +883,9 @@ impl Console {
                     && cause != PauseCause::Operator
                 {
                     body.push(ui.one_line(t(cause.message_key()), body.width));
+                }
+                if let Some(failure) = &status.session.failure {
+                    body.push(ui.one_line(failure, body.width));
                 }
             } else {
                 body.heading(t(state_key(status.session.state)));

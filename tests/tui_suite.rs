@@ -146,6 +146,7 @@ fn history_record(id: uuid::Uuid, ms: u64) -> HistoryRecord {
         generation_id: 0,
         turn_id: 1,
         state: SessionState::Ready,
+        cause: None,
         elapsed_ms: 12,
         steps: vec![HistoryStep {
             version: HistoryVersion::V1,
@@ -175,6 +176,7 @@ fn connected(app: &mut Console, nonce: uuid::Uuid, revision: u64, locale: Locale
             execution_epoch: Default::default(),
             grant_owner: None,
             pause_cause: None,
+            failure: None,
         },
         grant_owner: None,
         settings: RuntimeSettings {
@@ -369,6 +371,7 @@ fn live_pause_reasons_follow_the_current_session_only() {
         (PauseCause::ExternalInput, PauseExternalInput),
         (PauseCause::MonitorLost, PauseMonitorLost),
         (PauseCause::NoProgress, PauseNoProgress),
+        (PauseCause::ModelFailed, PauseModelFailed),
         (PauseCause::Review(FocusChanged), ReviewFocusChanged),
         (PauseCause::Review(DisplayChanged), ReviewDisplayChanged),
         (PauseCause::Review(TargetChanged), ReviewTargetChanged),
@@ -1323,4 +1326,29 @@ api_key_env = "DEEPSEEK_API_KEY"
     assert!(model_row.contains("Model override"), "{model_row}");
     assert!(!model_row.contains("deepseek-chat"), "{model_row}");
     assert!(!model_row.contains("gpt-4o-mini"), "{model_row}");
+}
+
+#[test]
+fn a_failed_model_call_explains_itself_in_the_session_and_the_history() {
+    let (_dir, _path, mut app) = fixture("");
+    connected(&mut app, uuid::Uuid::new_v4(), 1, Locale::En);
+    let mut data = app.status.clone().unwrap();
+    data.session.state = SessionState::Paused;
+    data.session.pause_cause = Some(PauseCause::ModelFailed);
+    data.session.failure = Some("Model transport failed: HTTP 503".into());
+    app.receive(&StatusCurrent, Ok(Status(data)));
+    let live = draw(&app, 79, 24);
+    let reason = I18nCatalog::new(Locale::En).text(MsgKey::PauseModelFailed);
+    assert!(live.contains(reason), "{live}");
+    assert!(live.contains("Model transport failed: HTTP 503"), "{live}");
+    app.history = vec![HistoryRecord {
+        state: SessionState::Paused,
+        cause: Some(PauseCause::ModelFailed),
+        steps: Default::default(),
+        ..history_record(uuid::Uuid::new_v4(), 12345)
+    }];
+    app.tab = Tab::Activity;
+    app.handle(Char('h'));
+    let history = draw(&app, 100, 24);
+    assert!(history.contains(reason), "{history}");
 }

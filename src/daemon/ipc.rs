@@ -230,13 +230,21 @@ impl LocalIpcClient {
         &self.endpoint
     }
 
-    async fn exchange(&self, request: IpcRequest) -> io::Result<IpcResponse> {
+    async fn submit(
+        &self,
+        request: IpcRequest,
+    ) -> io::Result<impl AsyncRead + AsyncWrite + Unpin + use<>> {
         let mut stream = transport::connect(&self.endpoint).await?;
         let wire = IpcWireRequest {
             protocol_version: crate::host::IPC_PROTOCOL_VERSION,
             request,
         };
         send(&mut stream, &wire, MAX_REQUEST).await?;
+        Ok(stream)
+    }
+
+    async fn exchange(&self, request: IpcRequest) -> io::Result<IpcResponse> {
+        let mut stream = self.submit(request).await?;
         receive(&mut stream, MAX_RESPONSE).await
     }
 }
@@ -244,6 +252,15 @@ impl LocalIpcClient {
 impl DaemonIpc for LocalIpcClient {
     fn request(&self, request: IpcRequest) -> BoxFuture<'_, io::Result<IpcResponse>> {
         Box::pin(async move {
+            let expired = |_| io::Error::new(io::ErrorKind::TimedOut, "IPC request timed out");
+            // The reply to a prompt arrives when its turn ends. The session limits
+            // each model call, and a daemon that stops closes the stream.
+            if matches!(request, IpcRequest::Prompt { .. }) {
+                let mut stream = tokio::time::timeout(self.timeout, self.submit(request))
+                    .await
+                    .map_err(expired)??;
+                return receive(&mut stream, MAX_RESPONSE).await;
+            }
             tokio::time::timeout(self.timeout, async {
                 if !matches!(request, IpcRequest::StatusCurrent) {
                     return self.exchange(request).await;
@@ -262,7 +279,7 @@ impl DaemonIpc for LocalIpcClient {
                 self.exchange(IpcRequest::Status).await
             })
             .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "IPC request timed out"))?
+            .map_err(expired)?
         })
     }
 }
@@ -388,6 +405,10 @@ async fn serve(
     if legacy_status_client && let IpcResponse::Status(status) = &mut response {
         status.settings.locale = status.settings.legacy_locale();
         status.still_export = None;
+        // Older clients reject a cause they do not know.
+        if status.session.pause_cause == Some(crate::control::PauseCause::ModelFailed) {
+            status.session.pause_cause = None;
+        }
     }
     let result = send(&mut stream, &response, MAX_RESPONSE).await;
     if shutdown && response == IpcResponse::Accepted {

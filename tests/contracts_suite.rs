@@ -2273,6 +2273,7 @@ fn spatial_history_record_round_trips_and_misses_unknown_timestamps() {
             generation_id: 2,
             turn_id: 7,
             state: SessionState::Listening,
+            cause: None,
             elapsed_ms: 250,
             steps: steps.clone(),
         }))

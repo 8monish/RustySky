@@ -421,15 +421,14 @@ impl<C: Codec> Client<C> {
                 .await
             {
                 Ok(reply) => reply,
-                Err(e) if e.limited => {
+                Err(e) => {
+                    let Some(delay) = e.retry.delay(recovery.attempts() + 1) else {
+                        return Err(e.error);
+                    };
                     recovery.retry(e.error)?;
-                    tokio::time::sleep(std::time::Duration::from_millis(
-                        100 * recovery.attempts() as u64,
-                    ))
-                    .await;
+                    tokio::time::sleep(delay).await;
                     continue;
                 }
-                Err(e) => return Err(e.error),
             };
             let mut ids = HashSet::new();
             if reply

@@ -11,9 +11,9 @@ Run `rustysky ui` in any terminal (works locally and over SSH):
   2. Pick a model provider preset, select an auto-detected local ACP CLI tool, or skip for later.
   3. Choose execution mode (`Standard`, `Confirm all`, `Dry run`) and pacing.
 - **Four console views** (switch with `1`-`4` or `Tab`, exit with `q`):
-  - **`1 Live`**: Resident daemon status, `[s] Start daemon`, typed pause reason when paused, active route, execution defaults, local recording toggle (`v`), transient path-free still-export notices, and most recent run.
+  - **`1 Live`**: Resident daemon status, `[s] Start daemon`, typed pause reason when paused (with the error if a model call failed), active route, execution defaults, local recording toggle (`v`), transient path-free still-export notices, and most recent run.
   - **`2 Models`**: Manage named providers, assign the 5 roles (`Brain`, `Decide`, `Motor`, `Verify`, `Speech`), set credentials, and test reachability. When a shared provider omits a provider-level `model`, the detail pane displays `Model override`.
-  - **`3 Activity`**: Recent 7-day execution history (`u` opens usage and estimated cost).
+  - **`3 Activity`**: Recent 7-day execution history with the reason for each paused run (`u` opens usage and estimated cost).
   - **`4 System`**: Persistent preferences (8 locales, desktop HUD style/anchor/skin, execution mode, pacing, recording settings), memory browser (`g`), diagnostics (`h`), and session reset (`x`).
 
 On narrow terminals (including 79 columns), the layout switches cleanly to a single-column view with compact tabs and printable ASCII fallbacks for Windows Console compatibility.
