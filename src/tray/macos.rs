@@ -1,8 +1,8 @@
 // The mark in black with the pointer cut out. The status bar supplies the tint
 // and reads only the transparency.
-fn mark(size: usize) -> Vec<u8> {
-    let Some(logo) = crate::overlay::logo(size as u32) else {
-        return vec![0; size * size * 4];
+fn mark(size: u32) -> Vec<u8> {
+    let Some(logo) = crate::overlay::logo(size) else {
+        return vec![0; (size * size * 4) as usize];
     };
     logo.pixels()
         .iter()
@@ -40,8 +40,8 @@ pub(super) fn start() -> std::sync::Arc<dyn super::TrayHost> {
 mod tests {
     #[test]
     fn template_is_the_mark_with_a_transparent_pointer() {
-        for size in [36, 54] {
-            let pixels = super::mark(size);
+        for size in [36usize, 54] {
+            let pixels = super::mark(size as u32);
             let alpha = |x: f32, y: f32| {
                 let at = |v: f32| (v * size as f32) as usize;
                 pixels[(at(y) * size + at(x)) * 4 + 3]
