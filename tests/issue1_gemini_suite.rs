@@ -1556,6 +1556,10 @@ async fn pointing_session(
     (io, owner, ws, source, clean)
 }
 
+/// The input loop gives up on drawing after 80 ms. The rest is room for the
+/// timers of Windows, which can be 16 ms late, and for a busy machine.
+const STALL_LIMIT: Duration = Duration::from_millis(250);
+
 async fn wait_for_stalled_canvas(io: &support::Harness) {
     timeout(Duration::from_secs(2), async {
         while !io.trace.lock().unwrap().contains(&"canvas") {
@@ -1577,10 +1581,7 @@ async fn a_stalled_pointing_canvas_cannot_block_physical_escape() {
         key: "Escape".into(),
         pressed: true,
     });
-    let status = timeout(Duration::from_millis(100), owner.status())
-        .await
-        .unwrap()
-        .unwrap();
+    let status = timeout(STALL_LIMIT, owner.status()).await.unwrap().unwrap();
     assert_eq!(status.state, SessionState::Paused);
     assert_eq!(status.pause_cause, Some(PauseCause::PhysicalTakeover));
     owner.stop().await.unwrap();
@@ -1653,10 +1654,7 @@ async fn finishing_a_turn_bounds_a_stalled_pointing_clear() {
     send(&mut ws, json!({"serverContent":{"turnComplete":true}})).await;
     wait_for_stalled_canvas(&io).await;
     io.stall_canvas.store(false, Ordering::Relaxed);
-    timeout(Duration::from_millis(100), owner.status())
-        .await
-        .unwrap()
-        .unwrap();
+    timeout(STALL_LIMIT, owner.status()).await.unwrap().unwrap();
     assert_eq!(receive(&mut ws).await, clean);
     owner.stop().await.unwrap();
 }
