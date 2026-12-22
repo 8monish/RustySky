@@ -13,6 +13,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(windows)]
+mod acl;
 pub mod credentials;
 mod hotkey;
 pub mod legacy;
@@ -886,6 +888,16 @@ impl AppConfig {
         {
             return Err(invalid("screenshots.dir must not be empty"));
         }
+        if self.memory.instructions.as_deref().is_some_and(|text| {
+            text.chars().count() > MemoryConfig::MAX_INSTRUCTION_CHARS
+                || text.contains('\0')
+                || looks_secret(text)
+        }) {
+            return Err(invalid(
+                "memory.instructions must be at most 1500 characters without credentials",
+            ));
+        }
+        self.ui.shortcut().map_err(ModelError::Config)?;
         ControlValidation::model_timeout_secs(self.control.model_timeout_secs)
             .map_err(|_| invalid("model_timeout_secs must be positive"))?;
         if self

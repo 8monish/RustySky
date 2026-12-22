@@ -24,7 +24,7 @@ fn parse_enum<T: serde::de::DeserializeOwned>(s: &str) -> Result<T, String> {
 }
 macro_rules! examples {
     ($($command:literal),+ $(,)?) => {
-        concat!("EXAMPLES", $("\n  rustysky ", $command,)+ "\n\nDocumentation  ", env!("CARGO_PKG_HOMEPAGE"))
+        concat!("EXAMPLES", $("\n  rustysky ", $command,)+ "\n\nDocumentation  ", env!("CARGO_PKG_REPOSITORY"))
     };
 }
 

@@ -93,6 +93,49 @@ pub fn save_runtime_settings_patch(path: &Path, p: &RuntimeSettingsPatch) -> io:
     credentials::replace(path, output.as_bytes())
 }
 
+/// Preferences outside the live settings. They apply to the next start.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PreferencesPatch {
+    pub hotkey: Option<String>,
+    pub instructions: Option<String>,
+    pub memory_enabled: Option<bool>,
+}
+
+/// Save preferences without rewriting comments or untouched sections.
+pub fn save_preferences(path: &Path, p: &PreferencesPatch) -> io::Result<AppConfig> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let _guard = credentials::lock(path)?;
+    let source = match fs::read_to_string(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => "version = 1\n[routing]\n".into(),
+        other => other?,
+    };
+    let mut doc = source
+        .parse::<DocumentMut>()
+        .map_err(|_| io::ErrorKind::InvalidData)?;
+    if !super::is_v1(&doc) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Run `rustysky config migrate --preview` before editing legacy configuration",
+        ));
+    }
+    if let Some(hotkey) = &p.hotkey {
+        field(&mut doc, "ui", "hotkey", hotkey)?;
+    }
+    if let Some(text) = &p.instructions {
+        field(&mut doc, "memory", "instructions", text)?;
+    }
+    if let Some(enabled) = p.memory_enabled {
+        field(&mut doc, "memory", "enabled", enabled)?;
+    }
+    let output = doc.to_string();
+    let updated = AppConfig::from_toml_str(&output)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+    credentials::replace(path, output.as_bytes())?;
+    Ok(updated)
+}
+
 fn valid_provider_name(name: &str) -> bool {
     !name.is_empty()
         && name

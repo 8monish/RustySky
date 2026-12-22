@@ -2,14 +2,28 @@
 name = "rustysky"
 version = "0.4.2"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.95"
 description = "Native Rust real-time voice and vision desktop control agent"
 repository = "https://github.com/8monish/rustysky"
-homepage = "https://github.com/8monish/rustysky"
 license = "MIT OR Apache-2.0"
 
+[[bin]]
+name = "rustysky"
+path = "src/main.rs"
+
+[[bin]]
+name = "rustysky-app"
+path = "src/bin/rustysky-app.rs"
+
+[[bin]]
+name = "rustysky-settings"
+path = "src/bin/rustysky-settings/main.rs"
+required-features = ["settings"]
+
 [features]
-default = ["tray"]
+default = ["tray", "settings"]
+# The settings window. Only the rustysky-settings binary links its toolkit.
+settings = ["dep:eframe"]
 tray = ["dep:zbus", "zbus/service"]
 wayland = [
     "dep:bitflags",
@@ -27,6 +41,7 @@ clap = { version = "4", features = ["derive"] }
 cosmic-text = "0.19"
 crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
 csv = "1"
+eframe = { version = "0.38", optional = true, default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 hyper-util = { version = "0.1.22", default-features = false, features = ["client-proxy"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
@@ -66,7 +81,7 @@ zbus = { version = "6.6", optional = true, default-features = false, features = 
 cpal = "0.18.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-graphics = "0.25"

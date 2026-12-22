@@ -77,6 +77,8 @@ pub enum AnchorKind {
     Objective,
     Constraint,
     Fact,
+    /// Standing instructions from the local operator's settings.
+    Instructions,
 }
 
 /// Pinned text lives outside the evictable history and survives epoch rotation.
@@ -86,6 +88,20 @@ pub struct PinnedAnchors(Vec<(AnchorKind, String)>);
 impl PinnedAnchors {
     pub const MAX_ENTRIES: usize = 8;
     pub const MAX_CHARS: usize = 600;
+
+    /// The operator's own settings. Configuration validates their length, so
+    /// they stay outside the budget shared by anchors pinned in a session.
+    pub(crate) fn configured(memory: &crate::config::MemoryConfig) -> Self {
+        Self(
+            memory
+                .instructions
+                .iter()
+                .map(|text| text.trim())
+                .filter(|text| !text.is_empty())
+                .map(|text| (AnchorKind::Instructions, text.to_owned()))
+                .collect(),
+        )
+    }
 
     pub fn entries(&self) -> &[(AnchorKind, String)] {
         &self.0
@@ -121,7 +137,7 @@ impl PinnedAnchors {
             .0
             .iter()
             .enumerate()
-            .filter(|(i, _)| Some(*i) != replacing)
+            .filter(|(i, (kind, _))| Some(*i) != replacing && *kind != AnchorKind::Instructions)
             .map(|(_, (_, line))| line.chars().count())
             .sum();
         if text.trim().is_empty() || kept + text.chars().count() > Self::MAX_CHARS {
@@ -620,7 +636,7 @@ impl HttpEpoch {
         } else if self.snapshot.is_none() {
             let initial = Arc::new(EpochSnapshot {
                 execution_mode: ctx.execution_mode,
-                anchors: Default::default(),
+                anchors: PinnedAnchors::configured(&ctx.memory),
                 summary: String::new(),
                 memory: load_memory(ctx).await?,
             });

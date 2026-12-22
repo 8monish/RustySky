@@ -702,7 +702,9 @@ impl Owner {
         if let Some(brain) = &mut self.dialogue {
             brain.memory_reload = Some(Arc::new(crate::config::EpochSnapshot {
                 execution_mode: self.config.execution_mode,
-                anchors: Default::default(),
+                anchors: crate::models::brain::history::PinnedAnchors::configured(
+                    &self.config.memory,
+                ),
                 summary: self
                     .speech
                     .as_ref()

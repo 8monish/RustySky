@@ -65,39 +65,6 @@ pub(super) fn io_error(e: io::Error) -> ModelError {
     ))
 }
 
-#[cfg(windows)]
-fn owner_acl(path: &Path, create: bool) -> io::Result<()> {
-    let script = r#"
-    $ErrorActionPreference = 'Stop'
-    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-    $acl = Get-Acl -LiteralPath $env:RUSTYSKY_ACL_PATH
-    if ($env:RUSTYSKY_ACL_CREATE -eq 'true') {
-        $acl.SetAccessRuleProtection($true,$false)
-        $acl.SetOwner($sid)
-        $acl.SetAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))
-        Set-Acl -LiteralPath $env:RUSTYSKY_ACL_PATH -AclObject $acl
-        $acl = Get-Acl -LiteralPath $env:RUSTYSKY_ACL_PATH
-    }
-    if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid) {exit 1}
-    foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
-        if ($rule.IdentityReference -ne $sid) {exit 1}
-    }
-    "#;
-    // Windows PowerShell 5.1 must not inherit a PowerShell 7 PSModulePath, or it
-    // autoloads the 7.x Microsoft.PowerShell.Security module and Get-Acl fails.
-    let status = std::process::Command::new("powershell.exe")
-        .env_remove("PSModulePath")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env("RUSTYSKY_ACL_PATH", path)
-        .env("RUSTYSKY_ACL_CREATE", create.to_string())
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::ErrorKind::PermissionDenied.into())
-    }
-}
-
 pub(super) fn sibling(path: &Path, suffix: impl AsRef<std::ffi::OsStr>) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(".");
@@ -126,7 +93,7 @@ pub(super) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = options.write(true).create_new(true).open(path)?;
     let result = (|| {
         #[cfg(windows)]
-        owner_acl(path, true)?;
+        super::acl::restrict(path)?;
         file.write_all(bytes)?;
         file.sync_all()
     })();
@@ -181,7 +148,7 @@ impl EnvFileStore {
             }
         }
         #[cfg(windows)]
-        owner_acl(&self.path, false)?;
+        super::acl::check(&self.path)?;
         let mut source = String::new();
         file.read_to_string(&mut source)?;
         Ok(source)

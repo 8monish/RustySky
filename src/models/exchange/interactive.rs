@@ -179,7 +179,7 @@ const CONTEXT_BUDGET: u64 = 96_000;
 async fn initial_snapshot(ctx: &Ctx) -> Result<EpochSnapshot, ModelError> {
     Ok(EpochSnapshot {
         execution_mode: ctx.execution_mode,
-        anchors: Default::default(),
+        anchors: history::PinnedAnchors::configured(&ctx.memory),
         summary: String::new(),
         memory: history::load_memory(ctx).await?,
     })

@@ -16,9 +16,17 @@ super::local_id!(MemoryProfileId);
 pub struct MemoryConfig {
     pub enabled: bool,
     pub profile: MemoryProfileId,
+    /// Standing instructions written by the operator. Unlike memory, the model
+    /// is meant to follow them, and they apply while memory is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
     /// Explicit reload for the opening turn only. Never persist reference data in settings.
     #[serde(skip)]
     pub snapshot: Option<MemorySnapshot>,
+}
+
+impl MemoryConfig {
+    pub const MAX_INSTRUCTION_CHARS: usize = 1_500;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -189,7 +197,7 @@ impl MemoryStore {
             }
         }
         #[cfg(windows)]
-        check_owner_acl(path)?;
+        super::acl::check(path)?;
         let mut text = String::new();
         file.take((Self::MAX_CHARS * 4 + 1) as u64)
             .read_to_string(&mut text)?;
@@ -337,24 +345,4 @@ fn reject_link(path: &Path) -> io::Result<Option<fs::Metadata>> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(Some(meta))
-}
-
-#[cfg(windows)]
-fn check_owner_acl(path: &Path) -> io::Result<()> {
-    // See credentials::owner_acl: keep a PowerShell 7 PSModulePath out of 5.1.
-    let status = std::process::Command::new("powershell.exe")
-        .env_remove("PSModulePath")
-        .args(["-NoProfile", "-NonInteractive", "-Command", r#"
-        $ErrorActionPreference = 'Stop'
-        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-        $acl = Get-Acl -LiteralPath $env:RUSTYSKY_ACL_PATH
-        if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid) {exit 1}
-        foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
-            if ($rule.IdentityReference -ne $sid) {exit 1}
-        }
-        "#]).env("RUSTYSKY_ACL_PATH", path).status()?;
-    if !status.success() {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    Ok(())
 }
