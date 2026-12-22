@@ -883,7 +883,9 @@ async fn open_app(cli: &Cli) -> Result<(), Error> {
     );
     let configured = configure_host_roles(&mut app, &store, false).is_ok()
         && app.routing.brain.provider() != "disabled";
-    if !configured {
+    // The settings window plays the introduction before anything else.
+    let introduced = rustysky::config::intro_marker().is_some_and(|path| path.exists());
+    if !configured || !introduced {
         settings()?;
     }
     Ok(())

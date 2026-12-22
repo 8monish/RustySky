@@ -33,6 +33,11 @@ pub fn default_config_dir() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join(".config").join("rustysky"))
 }
 
+/// Exists once the introduction has been shown.
+pub fn intro_marker() -> Option<PathBuf> {
+    default_config_dir().map(|dir| dir.join("intro-seen"))
+}
+
 // These names are single directory entries on every supported platform.
 macro_rules! local_id {
     ($name:ident) => {

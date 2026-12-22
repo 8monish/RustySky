@@ -2,7 +2,9 @@
 //! loads a widget toolkit.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod intro;
 mod model;
+mod sound;
 mod worker;
 
 use std::{
@@ -24,10 +26,12 @@ use rustysky::{
     daemon::RuntimeSettingsPatch,
 };
 
+use intro::Intro;
 use model::{Choice, KeyStatus, Role, Speed};
 use worker::{Done, HOSTS, Job};
 
 const TITLE: &str = "RustySky Settings";
+const SIZE: egui::Vec2 = vec2(640., 780.);
 const PAGE: Color32 = Color32::from_rgb(20, 20, 22);
 const CARD: Color32 = Color32::from_rgb(32, 32, 35);
 const FIELD: Color32 = Color32::from_rgb(47, 47, 51);
@@ -136,6 +140,7 @@ struct App {
     instructions: Option<String>,
     confirm_reset: bool,
     logo: egui::TextureHandle,
+    intro: Option<Intro>,
 }
 
 impl App {
@@ -143,18 +148,23 @@ impl App {
         cc: &eframe::CreationContext<'_>,
         path: PathBuf,
         explicit: bool,
+        first_run: bool,
     ) -> Result<Self, String> {
         style(&cc.egui_ctx);
         let ctx = cc.egui_ctx.clone();
         let (jobs, done) = worker::spawn(path, explicit, move || ctx.request_repaint())?;
-        let icon = icon(96).ok_or("Cannot draw the logo")?;
+        let icon = icon(384).ok_or("Cannot draw the logo")?;
         let logo = cc.egui_ctx.load_texture(
             "logo",
             egui::ColorImage::from_rgba_unmultiplied(
                 [icon.width as usize, icon.height as usize],
                 &icon.rgba,
             ),
-            egui::TextureOptions::LINEAR,
+            // It is drawn both very large and very small.
+            egui::TextureOptions {
+                mipmap_mode: Some(egui::TextureFilter::Linear),
+                ..egui::TextureOptions::LINEAR
+            },
         );
         let mut app = Self {
             jobs,
@@ -170,7 +180,11 @@ impl App {
             instructions: None,
             confirm_reset: false,
             logo,
+            intro: None,
         };
+        if first_run {
+            app.intro = Some(Intro::new(cc.gl.as_ref(), default_shortcut()));
+        }
         app.send(Job::Refresh);
         Ok(app)
     }
@@ -575,8 +589,19 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.receive();
+        if let Some(intro) = &mut self.intro {
+            let done = egui::CentralPanel::default()
+                .frame(Frame::new().fill(PAGE))
+                .show(ui, |ui| intro.show(ui, &self.logo))
+                .inner;
+            if done {
+                self.intro = None;
+                resize(ui.ctx(), SIZE, true);
+            }
+            return;
+        }
         let page = Frame::new().fill(PAGE);
         egui::Panel::bottom("footer")
             .frame(page.inner_margin(Margin::symmetric(24, 12)))
@@ -595,6 +620,16 @@ impl eframe::App for App {
                                 );
                                 ui.add_space(4.);
                                 ui.label(RichText::new("RustySky").size(22.).strong());
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.button("Play introduction").clicked() {
+                                        let shortcut = match &self.config {
+                                            Some(config) => shown_shortcut(config),
+                                            None => default_shortcut(),
+                                        };
+                                        self.intro = Some(Intro::new(frame.gl(), shortcut));
+                                        resize(ui.ctx(), intro::SIZE, false);
+                                    }
+                                });
                             });
                             ui.add_space(14.);
                             let Some(config) = self.config.clone() else {
@@ -616,6 +651,47 @@ impl eframe::App for App {
                 });
         });
     }
+}
+
+/// Change between the introduction, which has no title bar, and the settings.
+fn resize(ctx: &egui::Context, size: egui::Vec2, decorated: bool) {
+    use egui::ViewportCommand::{Decorations, InnerSize, OuterPosition};
+    let old = ctx.input(|i| i.viewport().outer_rect);
+    ctx.send_viewport_cmd(Decorations(decorated));
+    ctx.send_viewport_cmd(InnerSize(size));
+    // Wayland does not report a position, and its compositor decides anyway.
+    if let Some(old) = old {
+        let corner = old.center() - size / 2.;
+        ctx.send_viewport_cmd(OuterPosition(corner.max(egui::Pos2::ZERO)));
+    }
+}
+
+/// The global shortcut exists on Windows only.
+fn default_shortcut() -> Option<String> {
+    cfg!(windows).then(|| SHORTCUTS[0].to_owned())
+}
+
+fn shown_shortcut(config: &AppConfig) -> Option<String> {
+    match &config.ui.hotkey {
+        Some(shortcut) if cfg!(windows) => (shortcut != "off").then(|| shortcut.clone()),
+        _ => default_shortcut(),
+    }
+}
+
+/// Whether this is the first start. It counts as shown from here on, even if
+/// the person closes it early.
+fn first_run() -> bool {
+    let Some(marker) = rustysky::config::intro_marker() else {
+        return false;
+    };
+    if marker.exists() {
+        return false;
+    }
+    let made = marker
+        .parent()
+        .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok());
+    // If it cannot be remembered, do not play it on every start.
+    made && std::fs::write(marker, "").is_ok()
 }
 
 fn trimmed(provider: &ProviderConfig) -> ProviderConfig {
@@ -737,6 +813,7 @@ fn switch(ui: &mut Ui, on: bool, label: &str) -> bool {
 
 fn style(ctx: &egui::Context) {
     // The system font covers more scripts than the bundled one.
+    #[cfg_attr(not(windows), expect(unused_mut))]
     let mut fonts = egui::FontDefinitions::default();
     #[cfg(windows)]
     if let Some(dir) = std::env::var_os("SystemRoot")
@@ -848,9 +925,11 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let explicit = explicit.is_some() && explicit != default;
+    let first_run = first_run();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(TITLE)
-        .with_inner_size([640., 780.])
+        .with_decorations(!first_run)
+        .with_inner_size(if first_run { intro::SIZE } else { SIZE })
         .with_min_inner_size([540., 420.]);
     if let Some(icon) = icon(64) {
         viewport = viewport.with_icon(icon);
@@ -864,7 +943,7 @@ fn main() -> ExitCode {
     let run = eframe::run_native(
         "rustysky-settings",
         options,
-        Box::new(move |cc| Ok(Box::new(App::new(cc, path, explicit)?))),
+        Box::new(move |cc| Ok(Box::new(App::new(cc, path, explicit, first_run)?))),
     );
     if let Err(error) = run {
         eprintln!("{error}");
