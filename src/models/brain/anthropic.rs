@@ -55,12 +55,22 @@ pub(super) fn request(
     if let Some(budget) = thinking_budget {
         body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
     }
+    if declarations.is_empty() {
+        if breakpoint && let Some(system) = body["system"].as_array_mut() {
+            system[0]["cache_control"] = json!({"type":"ephemeral"});
+        }
+        return send(transport, &body, thinking_budget);
+    }
     body["tools"] = Value::Array(declarations.into_iter().map(|tool| json!({
         "name":tool["name"], "description":tool["description"], "input_schema":tool["parameters"],
     })).collect());
     if breakpoint && let Some(tool) = body["tools"].as_array_mut().unwrap().last_mut() {
         tool["cache_control"] = json!({"type":"ephemeral"});
     }
+    send(transport, &body, thinking_budget)
+}
+
+fn send(transport: &Transport, body: &Value, thinking_budget: Option<u32>) -> RequestBuilder {
     let request = transport
         .post("/messages")
         .header("anthropic-version", "2023-06-01");
@@ -69,7 +79,7 @@ pub(super) fn request(
     } else {
         request
     };
-    request.json(&body)
+    request.json(body)
 }
 
 fn start(

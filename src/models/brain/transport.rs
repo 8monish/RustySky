@@ -233,14 +233,32 @@ impl Transport {
     }
 
     pub fn post(&self, path: &str) -> RequestBuilder {
-        let mut request = self
-            .client
-            .post(self.url(path))
-            .headers(self.headers.clone());
+        self.request(self.url(path))
+    }
+
+    fn request(&self, url: String) -> RequestBuilder {
+        let mut request = self.client.post(url).headers(self.headers.clone());
         for (name, value) in self.public_http_headers.iter() {
             request = request.header(name, value);
         }
         request
+    }
+
+    /// The streaming twin of a `:generateContent` endpoint.
+    pub(in crate::models) fn gemini_stream(&self) -> RequestBuilder {
+        let base = self.base.as_str().trim_end_matches('/');
+        let base = base.strip_suffix(":generateContent").unwrap_or(base);
+        self.request(format!("{base}:streamGenerateContent?alt=sse"))
+    }
+
+    /// A model on this computer may load for minutes before it answers.
+    pub(in crate::models) fn local(&self) -> bool {
+        match self.base.host() {
+            Some(url::Host::Domain(name)) => name == "localhost",
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        }
     }
 
     pub async fn connect(&self, path: &str) -> Result<Socket, ModelError> {
@@ -504,6 +522,8 @@ pub(in crate::models) enum Retry {
     Limited,
     /// The provider is overloaded or restarting, or the connection broke.
     Unavailable,
+    /// No connection was made. A job may wait out a short network gap.
+    Unreachable,
 }
 
 impl Retry {
@@ -528,16 +548,34 @@ impl Retry {
     pub fn delay(self, attempt: usize) -> Option<Duration> {
         let attempt = attempt as u32;
         match self {
-            Self::Never => None,
+            Self::Never | Self::Unreachable => None,
             Self::Limited => Some(Duration::from_millis(100) * attempt),
             Self::Unavailable => Some(Duration::from_millis(500) * attempt),
         }
+    }
+
+    /// Nothing has run yet, so a job can afford to wait longer than a single
+    /// question. A provider that is briefly overloaded often needs seconds.
+    pub fn patient_delay(self, attempt: usize) -> Option<Duration> {
+        let waits: &[u64] = match self {
+            Self::Never => &[],
+            Self::Limited | Self::Unavailable => &[500, 1500, 4000, 8000],
+            Self::Unreachable => &[1000, 3000],
+        };
+        waits
+            .get(attempt.checked_sub(1)?)
+            .copied()
+            .map(Duration::from_millis)
     }
 }
 
 pub(in crate::models) struct AttemptError {
     pub error: ModelError,
     pub retry: Retry,
+    /// HTTP status, when the server answered with an error.
+    pub status: Option<u16>,
+    /// How long the server asked us to wait.
+    pub retry_after: Option<Duration>,
 }
 
 impl From<ModelError> for AttemptError {
@@ -545,6 +583,8 @@ impl From<ModelError> for AttemptError {
         Self {
             error,
             retry: Retry::Never,
+            status: None,
+            retry_after: None,
         }
     }
 }
@@ -564,13 +604,16 @@ impl AttemptError {
             })
             .find(|retry| *retry != Retry::Never)
             .unwrap_or(Retry::Never);
-        Self { error, retry }
+        Self {
+            retry,
+            ..error.into()
+        }
     }
 
-    fn interrupted(message: &str) -> Self {
+    pub(in crate::models) fn interrupted(message: &str) -> Self {
         Self {
-            error: ModelError::Transport(message.into()),
             retry: Retry::Unavailable,
+            ..ModelError::Transport(message.into()).into()
         }
     }
 }
@@ -612,19 +655,30 @@ impl Records {
         );
         let response = response.map_err(|error| {
             let failure = AttemptError::interrupted("HTTP request failed");
-            // An endpoint that refuses connections is not a passing fault.
-            if error.is_connect() || error.is_builder() {
+            if error.is_builder() {
                 failure.non_retryable()
+            } else if error.is_connect() {
+                AttemptError {
+                    retry: Retry::Unreachable,
+                    ..failure
+                }
             } else {
                 failure
             }
         })?;
         trace::http_status(response.status().as_u16());
         if !response.status().is_success() {
-            let retry = Retry::status(response.status().as_u16().into());
+            let status = response.status().as_u16();
+            let retry_after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()?.trim().parse().ok())
+                .map(Duration::from_secs);
             return Err(AttemptError {
                 error: http_error(response).await,
-                retry,
+                retry: Retry::status(status.into()),
+                status: Some(status),
+                retry_after,
             });
         }
         let single = response

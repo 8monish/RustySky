@@ -165,6 +165,7 @@ fn routed_config(listener: &TcpListener) -> AppConfig {
     AppConfig::from_toml_str(&format!(
         r#"
         version = 1
+        control.engine="tools"
         [routing]
         brain = "eye"
         speech = "voice"

@@ -358,6 +358,10 @@ impl Brain for RoutedBrain {
         Some(self.timeout)
     }
 
+    fn paces_steps(&self) -> bool {
+        self.client.paces_steps()
+    }
+
     fn retire_session<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, ()> {
         self.client.retire_session(session_id)
     }
@@ -466,6 +470,7 @@ impl Selected {
         (codec, transport): (C, Transport),
         motor: brain::MotorMode,
         blocks: bool,
+        script: bool,
     ) -> Result<Arc<dyn Brain>, ModelError> {
         let client = bounded::Client::create(
             codec,
@@ -474,7 +479,9 @@ impl Selected {
             motor,
             self.vision.clone(),
         )?;
-        Ok(Arc::new(client.routed(self.billing.clone(), blocks)))
+        Ok(Arc::new(
+            client.routed(self.billing.clone(), blocks).scripted(script),
+        ))
     }
 }
 
@@ -531,7 +538,7 @@ pub fn build_models(config: &RoutingConfig) -> Result<ModelBundle, ModelError> {
         Arc::new(NoopDecider),
         verifier,
         !matches!(profile.adapter.as_str(), "disabled" | "os"),
-        false,
+        Acting::default(),
     )
 }
 
@@ -712,9 +719,19 @@ impl super::RoutePlan {
                 self.verify,
                 VerificationPlan::Disabled | VerificationPlan::OsOnly
             ),
-            app.control.action_block_enabled,
+            Acting {
+                blocks: app.control.action_block_enabled,
+                script: app.control.engine == crate::config::Engine::Script,
+            },
         )
     }
+}
+
+/// How an HTTP Brain acts on the desktop.
+#[derive(Clone, Copy, Default)]
+struct Acting {
+    blocks: bool,
+    script: bool,
 }
 
 fn assemble_bundle(
@@ -724,7 +741,7 @@ fn assemble_bundle(
     decider: Arc<dyn Decider>,
     verify: Arc<dyn Verify>,
     visual_verification: bool,
-    blocks: bool,
+    Acting { blocks, script }: Acting,
 ) -> Result<ModelBundle, ModelError> {
     let speech_profile = speech_route.for_role("openai-transcribe")?;
     let brain_profile = brain_route.for_role("openai-compat")?;
@@ -799,22 +816,25 @@ fn assemble_bundle(
             brain::gemini_http::GeminiHttp::wire(&brain_profile, key)?,
             motor_mode,
             blocks,
+            script,
         )?,
         Some(WireProtocol::OpenAiResponses) => brain_route.http_brain(
             brain::responses::Responses::wire(&brain_profile, key)?,
             motor_mode,
             blocks,
+            script,
         )?,
         _ if brain_profile.adapter == "disabled" => brain::build(&brain_profile, None)?,
         _ if billing
             .route()
             .is_some_and(|route| !route.http_headers.is_empty()) =>
         {
-            brain_route.http_brain(brain_route.chat_wire()?, motor_mode, blocks)?
+            brain_route.http_brain(brain_route.chat_wire()?, motor_mode, blocks, script)?
         }
         _ => Arc::new(
             brain::chat::Chat::new_with_motor(&brain_profile, key, motor_mode, vision)?
-                .routed(billing, blocks),
+                .routed(billing, blocks)
+                .scripted(script),
         ),
     };
     let timeout = brain_route

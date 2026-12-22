@@ -13,6 +13,13 @@ impl ControlConfig {
 
 pub(super) const INEFFECTIVE_REASON: &str =
     "Paused after three actions without screen or focus progress";
+pub(super) const PACED_REASON: &str = "Paused after several actions without any visible effect";
+
+/// Actions without a visible effect before a job pauses.
+pub(super) const MISSES: u8 = 3;
+/// A brain that looks at the screen after every few steps notices a miss by
+/// itself. Shortcuts and fields that already have focus change nothing.
+pub(super) const PACED_MISSES: u8 = 8;
 
 #[derive(Default)]
 pub(super) struct ProgressGuard {
@@ -46,9 +53,10 @@ impl ProgressGuard {
             && let Some((is_move, before)) = self.pending.take()
         {
             // Only the first two samples may wait for the next capture.
-            self.record(ActionProgress::Compared(progressed_for(
-                is_move, &before, frame,
-            )));
+            self.record(
+                ActionProgress::Compared(progressed_for(is_move, &before, frame)),
+                MISSES,
+            );
             return true;
         }
         false
@@ -60,7 +68,7 @@ impl ProgressGuard {
         }
     }
 
-    pub fn record(&mut self, sample: ActionProgress) -> bool {
+    pub fn record(&mut self, sample: ActionProgress, limit: u8) -> bool {
         let progress = match sample {
             ActionProgress::Compared(value) => value,
             ActionProgress::AwaitingCapture { is_move, before } => {
@@ -73,7 +81,7 @@ impl ProgressGuard {
         } else {
             self.ineffective.saturating_add(1)
         };
-        self.ineffective >= 3
+        self.ineffective >= limit
     }
 }
 

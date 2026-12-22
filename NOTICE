@@ -15,7 +15,7 @@ DeskDive
 Design and protocol credits
 ---------------------------
 The following projects informed DeskDive's interfaces. No upstream application
-code or model weights are bundled here.
+code or model weights are bundled here, except where an entry says so.
 
 opendyv
 Copyright 2026 Paul Otto
@@ -31,6 +31,8 @@ freefall
 Copyright (c) 2026 Freefall contributors
 https://github.com/walidboulanouar/freefall
 Streaming actions and separate verification. MIT.
+RustySky includes adapted code from it: crates/lines, and the planner prompt and
+turn rules in src/models/brain/script.rs and src/models/exchange/scripted.rs.
 
 OPENDIVE
 https://github.com/the-ternellius/OPENDIVE

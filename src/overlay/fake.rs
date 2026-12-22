@@ -39,6 +39,7 @@ struct State {
     scene: Option<Scene>,
     presentation: HudPresentation,
     notice: Option<crate::i18n::MsgKey>,
+    reply: Option<std::sync::Arc<str>>,
     hides: usize,
     options: HudOptions,
     chrome: Chrome,
@@ -109,6 +110,12 @@ impl FakeOverlay {
             state.chrome.close();
             state.chrome.motion.done = None;
         }
+        state.reply = context.reply.filter(|_| {
+            matches!(
+                scene.pill,
+                PillState::Ready | PillState::Listening | PillState::Running
+            )
+        });
         state.notice = match scene.pill {
             PillState::Paused => context
                 .pause_cause
@@ -202,6 +209,7 @@ impl FakeOverlay {
             scene: Some(scene),
             presentation,
             notice,
+            reply,
             live,
             ..
         } = &mut *state
@@ -226,6 +234,9 @@ impl FakeOverlay {
             true,
             *notice,
         );
+        if let Some(reply) = reply {
+            layout.sky_reply(reply, &mut render::font_system());
+        }
         chrome.configure(&scene.pill, presentation, *live, options, &mut layout);
         if chrome.compact {
             let g = companion::CompanionGeometry::docked(
@@ -268,6 +279,7 @@ impl FakeOverlay {
             scene: Some(scene),
             presentation,
             notice,
+            reply,
             live,
             ..
         } = &mut *state
@@ -290,6 +302,9 @@ impl FakeOverlay {
             true,
             *notice,
         );
+        if let Some(reply) = reply {
+            layout.sky_reply(reply, &mut renderer.fonts);
+        }
         chrome.configure(&scene.pill, presentation, *live, options, &mut layout);
         let canvas = renderer.annotations(scene, scene.bounds, presentation, layout.scale)?;
         layout.muted = chrome.model.settings.muted;

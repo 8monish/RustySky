@@ -50,6 +50,12 @@ pub trait Brain: Send + Sync {
         None
     }
 
+    /// The brain reports back after every step, so the time budget covers one
+    /// step at a time instead of the whole job.
+    fn paces_steps(&self) -> bool {
+        false
+    }
+
     /// Called after streams drain on a true session change. A prompt epoch
     /// rotation does not retire the transcript or reset cumulative usage.
     fn retire_session<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, ()> {

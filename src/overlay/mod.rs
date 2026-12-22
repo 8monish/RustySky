@@ -174,6 +174,8 @@ pub struct HudContext {
     pub notice: Option<crate::i18n::MsgKey>,
     pub generation_id: u64,
     pub command: Option<std::sync::Arc<str>>,
+    /// What the assistant last said, for a style that has room to show it.
+    pub reply: Option<std::sync::Arc<str>>,
     pub presentation: HudPresentation,
 }
 

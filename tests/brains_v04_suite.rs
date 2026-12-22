@@ -44,6 +44,7 @@ async fn send_to_brain(kind: &str, endpoint: &str, vision: &str, inputs: Vec<Bra
     let app = AppConfig::from_toml_str(&format!(
         r#"
         version = 1
+        control.engine="tools"
         [routing]
         brain = "peer"
         [providers.peer]

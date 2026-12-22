@@ -70,6 +70,16 @@ fn fit_dimensions(width: u32, height: u32, limit: u32) -> (u32, u32) {
     (new_w, new_h)
 }
 
+/// The size [`jpeg`] gives a frame.
+pub(in crate::models) fn encoded_size(frame: &RgbaImage, limit: u32) -> (u32, u32) {
+    let (width, height) = frame.dimensions();
+    if width.max(height) > limit {
+        fit_dimensions(width, height, limit)
+    } else {
+        (width, height)
+    }
+}
+
 fn rgba_to_rgb(frame: &RgbaImage) -> RgbImage {
     let mut rgb = Vec::with_capacity(frame.width() as usize * frame.height() as usize * 3);
     for px in frame.as_raw().as_chunks::<4>().0 {

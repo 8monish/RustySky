@@ -2,11 +2,10 @@
 use super::{
     ModelError, ProfileConfig,
     chat::Call,
-    history::HttpEpoch,
     media, openai_compat,
     transport::{AttemptError, Transport, invalid_response, provider_message},
 };
-use crate::models::exchange::bounded::{Assistant, Client, Codec, Settings};
+use crate::models::exchange::bounded::{Assistant, Client, Codec, Prompt, Settings};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 
@@ -327,7 +326,7 @@ impl Codec for ResponsesCodec {
         &self,
         cfg: &Settings,
         mut tools: Vec<Value>,
-        epoch: &HttpEpoch,
+        prompt: Prompt<'_>,
         history: &[Value],
         turn: &[Value],
     ) -> reqwest::RequestBuilder {
@@ -337,13 +336,19 @@ impl Codec for ResponsesCodec {
             tool["strict"] = json!(false);
         }
         let mut body = json!({
-            "model":cfg.model, "instructions":instructions(cfg.motor), "stream":true,
-            "tools":tools, "input":history.iter().chain(turn).collect::<Vec<_>>(),
+            "model":cfg.model, "stream":true,
+            "input":history.iter().chain(turn).collect::<Vec<_>>(),
         });
-        if !epoch.prefix.is_empty() {
+        if prompt.script.is_empty() {
+            body["instructions"] = json!(instructions(cfg.motor));
+            body["tools"] = json!(tools);
+        } else {
+            body["instructions"] = json!(prompt.script);
+        }
+        if !prompt.reference.is_empty() {
             body["input"].as_array_mut().unwrap().insert(
                 0,
-                json!({"type":"message","role":"user","content":epoch.prefix}),
+                json!({"type":"message","role":"user","content":prompt.reference}),
             );
         }
         openai_compat::cache(&mut body, &cfg.cache);

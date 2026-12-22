@@ -69,6 +69,9 @@ impl Owner {
             }
         }
         self.finish_command();
+        if was_running {
+            self.reply.settle();
+        }
         if was_running
             && let Err(error) = self
                 .overlay
@@ -172,6 +175,8 @@ impl Owner {
         if matches!(self.status.state, Terminated | Paused | Editing) {
             self.authority.reactivate();
             self.progress = gate::ProgressGuard::default();
+            // The words belonged to the job that stopped.
+            self.reply = super::dialogue::ReplyCard::default();
             self.status.state = Ready;
             self.clear_pause();
             self.listen();

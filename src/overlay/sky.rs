@@ -12,7 +12,9 @@ use tiny_skia::{
 
 use super::*;
 use crate::i18n::{I18nCatalog, MsgKey};
-use render::{Renderer, fill, measure_text, raster, rounded, stroke};
+use render::{
+    Renderer, draw_buffer, fill, line_height, measure_text, raster, rounded, stroke, wrap_text,
+};
 
 const WHITE: Color = Color::rgb(255, 255, 255);
 const NIGHT: Color = Color::rgb(16, 24, 40);
@@ -29,6 +31,14 @@ const LIFT: u32 = 28;
 const LABEL: f32 = 17. / 14.;
 const CAPTION: f32 = 15. / 14.;
 
+/// The reply card above the bar.
+const REPLY_WIDTH: u32 = 440;
+const REPLY_PAD_X: u32 = 18;
+const REPLY_PAD_Y: u32 = 13;
+const REPLY_GAP: u32 = 10;
+const REPLY_RADIUS: u32 = 20;
+const REPLY_WEIGHT: Weight = Weight::MEDIUM;
+
 /// Extra geometry in bitmap coordinates. Stop, Resume and the text field use the
 /// shared `PillLayout` fields, so the existing hit testing covers them.
 #[derive(Debug, Clone)]
@@ -36,6 +46,8 @@ pub(in crate::overlay) struct Sky {
     pub capsule: Rect,
     pub blob: Option<Rect>,
     pub mic: Option<Rect>,
+    /// A card above the bar with what the assistant said.
+    pub reply: Option<(Rect, std::sync::Arc<str>)>,
     /// Seconds on the HUD clock, used only by the idle motion of the marks.
     pub clock: f32,
 }
@@ -119,6 +131,7 @@ impl PillLayout {
                 capsule: rect(0, top, w, h),
                 blob: Some(rect((w - px(BLOB)) / 2, 0, px(BLOB), px(BLOB))),
                 mic: None,
+                reply: None,
                 clock: 0.,
             });
             return;
@@ -159,6 +172,7 @@ impl PillLayout {
             capsule: rect(0, 0, w, h),
             blob: None,
             mic,
+            reply: None,
             clock: 0.,
         });
     }
@@ -170,6 +184,67 @@ impl PillLayout {
         {
             self.stop = Some(mic);
         }
+    }
+
+    /// Put a card with the assistant's words above the bar. The bar itself
+    /// keeps its place on screen.
+    pub(in crate::overlay) fn sky_reply(
+        &mut self,
+        text: &std::sync::Arc<str>,
+        fonts: &mut FontSystem,
+    ) {
+        let s = self.scale;
+        let px = |n: u32| (s * n as f32).round() as u32;
+        let limit = self.host.width.saturating_sub(px(16)).max(px(120));
+        let Some(sky) = &mut self.sky else {
+            return;
+        };
+        let pad = (px(REPLY_PAD_X), px(REPLY_PAD_Y));
+        let wrap = px(REPLY_WIDTH).min(limit).saturating_sub(2 * pad.0);
+        let (w, h) = measure_text(fonts, text, Some(wrap), s * CAPTION, REPLY_WEIGHT);
+        // Whole lines only, and never past the top of the screen.
+        let line = line_height(s * CAPTION);
+        let room = self
+            .host
+            .height
+            .saturating_sub(self.bounds.height + px(LIFT + REPLY_GAP + 16) + 2 * pad.1);
+        let h = h.min(room / line * line);
+        if h == 0 {
+            return;
+        }
+        let card = (w.min(wrap) + 2 * pad.0, h + 2 * pad.1);
+        let width = self.bounds.width.max(card.0);
+        let shift = (
+            ((width - self.bounds.width) / 2) as i32,
+            (card.1 + px(REPLY_GAP)) as i32,
+        );
+        for part in [
+            Some(&mut self.status),
+            self.stop.as_mut(),
+            self.resume.as_mut(),
+            self.editor.as_mut(),
+            Some(&mut sky.capsule),
+            sky.blob.as_mut(),
+            sky.mic.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            part.x += shift.0;
+            part.y += shift.1;
+        }
+        sky.reply = Some((
+            Rect {
+                x: ((width - card.0) / 2) as i32,
+                y: 0,
+                width: card.0,
+                height: card.1,
+            },
+            text.clone(),
+        ));
+        self.bounds.width = width;
+        self.bounds.height += shift.1 as u32;
+        (self.bounds.x, self.bounds.y) = self.sky_origin();
     }
 
     pub(in crate::overlay) fn sky_origin(&self) -> (i32, i32) {
@@ -207,7 +282,14 @@ impl PillLayout {
             }
             .contains(x, y)
         };
-        Some(inside(sky.capsule) || sky.blob.is_some_and(inside))
+        let card = sky.reply.as_ref().is_some_and(|(rect, _)| {
+            InputShape {
+                rect: *rect,
+                radius_px: (REPLY_RADIUS as f32 * self.scale).round() as u32,
+            }
+            .contains(x, y)
+        });
+        Some(card || inside(sky.capsule) || sky.blob.is_some_and(inside))
     }
 
     pub(in crate::overlay) fn sky_hit(&self, (x, y): (i32, i32)) -> Option<SkyHit> {
@@ -262,7 +344,10 @@ enum Glass {
 }
 
 fn glass(pixels: &mut Pixmap, b: Rect, s: f32, tone: Glass) {
-    let r = b.height as f32 / 2.;
+    pane(pixels, b, b.height as f32 / 2., s, tone);
+}
+
+fn pane(pixels: &mut Pixmap, b: Rect, r: f32, s: f32, tone: Glass) {
     let Some(outer) = rounded(b, r) else {
         return;
     };
@@ -535,6 +620,33 @@ impl Renderer {
             _ => Glass::Rest,
         };
         glass(&mut p, sky.capsule, s, tone);
+        if let Some((card, words)) = &sky.reply {
+            let radius = (REPLY_RADIUS as f32 * s).min(card.height as f32 / 2.);
+            pane(&mut p, *card, radius, s, Glass::Dark);
+            let px = |n: u32| (s * n as f32).round() as u32;
+            let inner = Rect {
+                x: card.x + px(REPLY_PAD_X) as i32,
+                y: card.y + px(REPLY_PAD_Y) as i32,
+                width: card.width.saturating_sub(2 * px(REPLY_PAD_X)),
+                height: card.height.saturating_sub(2 * px(REPLY_PAD_Y)),
+            };
+            let wrap = px(REPLY_WIDTH).min(layout.host.width.saturating_sub(px(16)).max(px(120)))
+                - 2 * px(REPLY_PAD_X);
+            let mut buffer = wrap_text(
+                &mut self.fonts,
+                words,
+                Some(wrap),
+                s * CAPTION,
+                REPLY_WEIGHT,
+            );
+            draw_buffer(
+                (&mut self.fonts, &mut self.cache),
+                &mut p,
+                inner,
+                WHITE,
+                &mut buffer,
+            );
+        }
         if let Some(b) = sky.blob {
             // One slow turn a minute, with a gentle breath.
             let breath = 1. + 0.025 * (sky.clock * 2.4).sin();

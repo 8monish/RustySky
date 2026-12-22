@@ -1854,3 +1854,61 @@ async fn paused_hud_uses_the_review_reason_in_each_locale_and_clears_on_resume()
         );
     }
 }
+
+#[tokio::test]
+async fn the_reply_card_sits_above_the_sky_bar_without_moving_it() {
+    use rustysky::config::HudStyle;
+    let hud = FakeOverlay::with_options(HudOptions {
+        style: HudStyle::Sky,
+        ..Default::default()
+    });
+    let long = "The report is saved in Documents. ".repeat(12);
+    for pill in [PillState::Running, PillState::Listening, PillState::Ready] {
+        let mut stops = vec![];
+        for (index, reply) in ["", "Done.", long.as_str()].into_iter().enumerate() {
+            let context = HudContext {
+                reply: (!reply.is_empty()).then(|| reply.into()),
+                ..Default::default()
+            };
+            hud.present_hud(companion_scene(pill.clone()), context)
+                .await
+                .unwrap();
+            let shown = hud.render().unwrap().unwrap();
+            let bounds = shown.layout.bounds;
+            assert_eq!(
+                (shown.pill.width(), shown.pill.height()),
+                (bounds.width, bounds.height)
+            );
+            assert!(bounds.y >= 0 && bounds.x >= 0 && bounds.width <= 960);
+            let stop = shown.layout.stop.map(|r| (bounds.x + r.x, bounds.y + r.y));
+            stops.push((stop, bounds.y + bounds.height as i32));
+            if index > 0 {
+                // The middle of the card is painted, its corner is not.
+                let middle = shown.pill.pixel(bounds.width / 2, 6).unwrap();
+                assert!(middle.alpha() > 200, "{pill:?}");
+                assert_eq!(shown.pill.pixel(0, 0).unwrap().alpha(), 0);
+            }
+        }
+        // One pixel of slack: both widths are centred.
+        for (stop, bottom) in &stops[1..] {
+            assert_eq!(*bottom, stops[0].1);
+            match (stop, stops[0].0) {
+                (Some(a), Some(b)) => assert!((a.0 - b.0).abs() <= 1 && a.1 == b.1),
+                (a, b) => assert_eq!(*a, b),
+            }
+        }
+    }
+    // A stopped or paused bar shows its own state instead.
+    let context = HudContext {
+        reply: Some("Done.".into()),
+        ..Default::default()
+    };
+    hud.present_hud(companion_scene(PillState::Paused), context)
+        .await
+        .unwrap();
+    let paused = hud.render().unwrap().unwrap().layout.bounds.height;
+    hud.present_hud(companion_scene(PillState::Paused), HudContext::default())
+        .await
+        .unwrap();
+    assert_eq!(paused, hud.render().unwrap().unwrap().layout.bounds.height);
+}

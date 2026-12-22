@@ -44,12 +44,13 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
           sudo apt-get install -y xvfb xauth alsa-utils
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo clippy --locked --all-targets --features wayland -- -D warnings
       - run: xvfb-run -a cargo test --locked
+      - run: cargo test --locked -p rustysky-lines
       - name: Test native system CA trust
         run: |
-          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "rustysky").version')
           case "$version" in 0.[0-3].*) exit 0 ;; esac
 
           test_bin=$(cargo test --locked --lib --no-run --message-format=json |

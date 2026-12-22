@@ -674,6 +674,45 @@ impl HttpEpoch {
         self.staged.answer(answer);
     }
 
+    /// Point at a newer capture that still shows what an earlier one did where
+    /// the next step acts, so that step keeps its evidence.
+    pub async fn carry(
+        &self,
+        observation_id: u64,
+        sent: u64,
+        events: &Events<BrainEvent>,
+    ) -> Result<(), ModelError> {
+        events
+            .emit(BrainEvent::FrameDelivery {
+                epoch: self.id(),
+                delivery: FrameDelivery::Unchanged {
+                    observation_id,
+                    last_sent_observation_id: sent,
+                },
+            })
+            .await
+    }
+
+    /// The same capture stands after our own drawings changed. Captures leave
+    /// those out, so the pixels already sent are still the current ones.
+    pub async fn resent(
+        &self,
+        observation_id: u64,
+        events: &Events<BrainEvent>,
+    ) -> Result<(), ModelError> {
+        events
+            .emit(BrainEvent::FrameDelivery {
+                epoch: self.id(),
+                delivery: FrameDelivery::Sent(observation_id),
+            })
+            .await
+    }
+
+    /// The latest finished requests and their answers.
+    pub fn recent(&self) -> &[String] {
+        self.folded.recent_lines()
+    }
+
     pub fn commit_staged(&mut self) {
         self.staged.commit(&mut self.folded);
     }

@@ -87,6 +87,12 @@ pub struct Harness {
     pub applied: Mutex<Vec<(u64, Primitive)>>,
     pub scenes: Mutex<Vec<Scene>>,
     pub trace: Mutex<Vec<&'static str>>,
+    /// Every distinct reply the bar was asked to show.
+    pub replies: Mutex<Vec<String>>,
+    /// The fixture brain reports back after every step.
+    pub paced: AtomicBool,
+    /// Every input moves focus, so that it counts as progress.
+    pub responsive: AtomicBool,
 }
 
 pub fn config() -> ControlConfig {
@@ -241,6 +247,9 @@ impl DesktopBackend for Harness {
                 return Err(DesktopError::Cancelled);
             }
             self.log("apply");
+            if self.responsive.load(Ordering::Relaxed) {
+                self.window.fetch_add(1, Ordering::Relaxed);
+            }
             self.applied
                 .lock()
                 .unwrap()
@@ -343,6 +352,12 @@ impl Overlay for Harness {
                 futures::future::pending::<()>().await;
             }
             *self.pointing_cue.lock().unwrap() = context.pointing_cue;
+            if let Some(reply) = &context.reply {
+                let mut replies = self.replies.lock().unwrap();
+                if replies.last().is_none_or(|last| **last != **reply) {
+                    replies.push(reply.to_string());
+                }
+            }
             self.scenes.lock().unwrap().push(scene);
             Ok(())
         })
@@ -415,6 +430,10 @@ impl Speech for Harness {
 }
 
 impl Brain for Harness {
+    fn paces_steps(&self) -> bool {
+        self.paced.load(Ordering::Relaxed)
+    }
+
     fn supports_pointing(&self) -> bool {
         self.capabilities.brain_video
     }

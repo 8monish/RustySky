@@ -1214,6 +1214,7 @@ async fn routed_http_brains_send_the_selected_metadata_and_bounded_jpeg() {
         let app = AppConfig::from_toml_str(&format!(
             r#"
             version=1
+            control.engine="tools"
             [routing]
             brain="eye"
             [providers.eye]
@@ -1872,6 +1873,7 @@ async fn app_config_vision_tool_guards_and_no_midstream_text_replay() {
     let app = rustysky::config::AppConfig::from_toml_str(&format!(
         r#"
         version = 1
+        control.engine="tools"
         [routing]
         speech = "disabled"
         brain = "openai"
@@ -2575,6 +2577,7 @@ fn metered_routes(
     let app = AppConfig::from_toml_str(&format!(
         r#"
         version=1
+        control.engine="tools"
         [providers.p]
         kind="openai-compat"
         endpoint="{endpoint}"
@@ -2721,6 +2724,7 @@ async fn owner_honors_brain_provider_timeout_beyond_the_global_deadline() {
         r#"
         version=1
         [control]
+        engine="tools"
         model_timeout_secs=1
         [providers.p]
         kind="openai-compat"

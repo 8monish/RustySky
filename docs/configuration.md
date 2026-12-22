@@ -80,6 +80,9 @@ Under `[control]`:
   - `"step_confirm"` requires local confirmation before each desktop action and each still export.
   - `"dry_run"` plans and reports actions without touching the desktop (`executed = false`).
   - `"guide"` provides guidance without desktop input.
+- `engine`: how an HTTP Brain controls the desktop. Realtime Brains always use tool calls.
+  - `"script"` (default): the model writes one short command per line and each line runs as soon as it arrives. The model then gets a fresh screenshot and continues, for up to 40 turns, until it writes `done`. It works with any model that can read an image, including local ones without tool calling. `model_timeout_secs` (or the provider's `timeout_secs`) limits each request, not the whole job. Busy providers and broken connections are retried for several seconds before the job pauses.
+  - `"tools"`: the model uses function calling, and one time limit covers the whole job. Choose it for tools the script engine leaves out, such as `save_screenshot` and `action_block`.
 - `pacing`:
   - `"quick"`: minimal pause before clicking.
   - `"standard"` (default): balanced human-readable motion.

@@ -56,7 +56,7 @@ jobs:
 
       - name: Read the version
         run: |
-          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version' | tr -d '\r')
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "rustysky").version' | tr -d '\r')
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml" >&2
             exit 1

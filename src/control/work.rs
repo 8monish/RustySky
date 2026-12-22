@@ -45,16 +45,28 @@ pub(super) struct VerifyBudget {
 }
 
 impl VerifyBudget {
-    pub fn exhausted(&mut self, result: &Result<ResultMsg, ControlError>) -> bool {
+    /// `moved` tells that the screen or the focus changed. An effect away from
+    /// the pointer, such as an opened page, leaves the verdict open, but it is
+    /// not a miss. A verifier that contradicts or cannot look always counts.
+    pub fn exhausted(
+        &mut self,
+        result: &Result<ResultMsg, ControlError>,
+        moved: bool,
+        limit: u8,
+    ) -> bool {
         match result {
             Ok(ResultMsg::Verified(Evidence {
                 verdict: Verdict::Confirmed { .. },
                 ..
             })) => self.misses = 0,
+            Ok(ResultMsg::Verified(Evidence {
+                verdict: Verdict::Uncertain { .. },
+                ..
+            })) if moved => return false,
             Ok(ResultMsg::Verified(_) | ResultMsg::AppliedUnverified { .. }) => self.misses += 1,
             _ => return false,
         }
-        self.misses >= 3
+        self.misses >= limit
     }
 }
 

@@ -50,7 +50,7 @@ pub(in crate::models) fn request_timeout(billing: &Billing, profile_secs: Option
 /// Provider counters are cumulative within one attempt. The last report
 /// survives cancellation, invalid tools and rate-limited retries.
 pub(in crate::models) struct BoundedWire<'a> {
-    records: Records,
+    pub(super) records: Records,
     deadline: Instant,
     billing: &'a Billing,
     _permit: Option<MutexGuard<'a, ()>>,
@@ -135,9 +135,22 @@ pub(in crate::models) struct Assistant {
     pub items: Vec<Value>,
 }
 
+/// What precedes the conversation in one request.
+#[derive(Clone, Copy, Default)]
+pub(in crate::models) struct Prompt<'a> {
+    /// Fixed instructions of the command script. Empty for tool calling.
+    pub script: &'a str,
+    /// Memory and session history, for reference only.
+    pub reference: &'a str,
+    /// Leave out optional settings that the server has just refused.
+    pub relaxed: bool,
+}
+
 pub(in crate::models) trait Codec: Clone + Send + Sync + 'static {
     type Reply: Default + Send;
     const CHAT: bool = false;
+    /// Whether [`Prompt::relaxed`] changes the request.
+    const RELAXES: bool = false;
     fn drain_usage(&self) -> bool {
         true
     }
@@ -161,12 +174,17 @@ pub(in crate::models) trait Codec: Clone + Send + Sync + 'static {
         &self,
         config: &Settings,
         tools: Vec<Value>,
-        epoch: &HttpEpoch,
+        prompt: Prompt<'_>,
         messages: &[Value],
         turn: &[Value],
     ) -> RequestBuilder;
     fn absorb(&self, reply: &mut Self::Reply, record: Value) -> Result<bool, AttemptError>;
     fn text(reply: &Self::Reply) -> &str;
+    /// Whether a streamed reply has reached its end. `absorbed` is what the
+    /// last [`Codec::absorb`] returned.
+    fn ended(_reply: &Self::Reply, absorbed: bool) -> bool {
+        absorbed
+    }
     fn finish(
         &self,
         reply: Self::Reply,
@@ -181,32 +199,36 @@ pub(in crate::models) struct Settings {
     pub model: Option<String>,
     pub motor: MotorMode,
     pub cache: ProviderCacheConfig,
-    vision: Vision,
-    timeout_secs: Option<u64>,
+    pub(super) vision: Vision,
+    pub(super) timeout_secs: Option<u64>,
+    /// Drive the desktop with the command script instead of tool calls.
+    pub(super) script: bool,
     blocks: bool,
     still: bool,
-    billing: Billing,
-    usage: UsageMeter,
+    pub(super) billing: Billing,
+    pub(super) usage: UsageMeter,
 }
 
 type Sessions = Mutex<HashMap<String, Arc<Mutex<Transcript>>>>;
 
 #[derive(Clone)]
 pub(in crate::models) struct Client<C> {
-    config: Settings,
-    codec: C,
-    sessions: Arc<Sessions>,
+    pub(super) config: Settings,
+    pub(super) codec: C,
+    pub(super) sessions: Arc<Sessions>,
 }
 
 #[derive(Default)]
-struct Transcript {
-    epoch: HttpEpoch,
+pub(super) struct Transcript {
+    pub(super) epoch: HttpEpoch,
+    /// What the planner asked to remember between requests.
+    pub(super) notes: Vec<String>,
     messages: Vec<Value>,
     pending: Vec<Call>,
     finish_rule: FinishOnSuccess,
     results: Vec<Value>,
-    scene: Scene,
-    seq: u64,
+    pub(super) scene: Scene,
+    pub(super) seq: u64,
     generation: Option<u64>,
     completed: usize,
     merged: Option<Value>,
@@ -219,7 +241,7 @@ enum AfterTools {
 }
 
 impl Transcript {
-    fn enter(&mut self, generation: u64) -> Result<(), ModelError> {
+    pub(super) fn enter(&mut self, generation: u64) -> Result<(), ModelError> {
         if self.generation.is_some_and(|last| last > generation) {
             return Err(ModelError::Cancelled);
         }
@@ -307,6 +329,7 @@ impl<C: Codec> Client<C> {
                 cache: profile.cache.clone().unwrap_or_default(),
                 vision: vision.validate()?,
                 timeout_secs: profile.timeout_secs,
+                script: false,
                 blocks: false,
                 still: false,
                 billing: Billing::default(),
@@ -329,6 +352,12 @@ impl<C: Codec> Client<C> {
         }
         config.billing = billing;
         config.blocks = blocks;
+        self
+    }
+
+    /// Bind the engine that plans desktop steps for this client.
+    pub(in crate::models) fn scripted(mut self, script: bool) -> Self {
+        self.config.script = script;
         self
     }
 
@@ -357,7 +386,11 @@ impl<C: Codec> Client<C> {
                     cfg.usage.record_retry();
                 }
                 epoch.count_upload(&cfg.usage);
-                self.codec.request(cfg, tools, epoch, prior, turn)
+                let prompt = Prompt {
+                    reference: &epoch.prefix,
+                    ..Prompt::default()
+                };
+                self.codec.request(cfg, tools, prompt, prior, turn)
             },
         )
         .await?;
@@ -510,8 +543,14 @@ impl<C: Codec> Brain for Client<C> {
     fn usage(&self) -> Usage {
         self.config.usage.snapshot()
     }
+    fn paces_steps(&self) -> bool {
+        self.config.script
+    }
 
     fn open(&self, mut ctx: Ctx, input: Input<BrainInput>) -> Output<BrainEvent> {
+        if self.config.script {
+            return super::scripted::open(self.clone(), ctx, input);
+        }
         let mut client = self.clone();
         client.config.still = crate::models::brain::still_enabled();
         output(ctx.clone(), move |events| async move {

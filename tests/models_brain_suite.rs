@@ -1131,6 +1131,7 @@ async fn ollama_routed_v1_config_maps_thinking_levels_and_rejects_unknown_effort
         let app = AppConfig::from_toml_str(&format!(
             r#"
             version=1
+            control.engine="tools"
             [routing]
             speech="disabled"
             brain="local_ollama"
@@ -2275,6 +2276,7 @@ async fn flat_drag_and_block_targets_follow_the_motor_mode() {
         let app = AppConfig::from_toml_str(&format!(
             r#"
             version=1
+            control.engine="tools"
             routing = {{ brain="chat", motor="{motor}" }}
             providers.chat = {{ kind="openai", model="fixture", endpoint="http://{}/v1" }}
             providers.grounder = {{ kind="openai-grounding", model="fixture", endpoint="http://127.0.0.1:1" }}
@@ -4560,7 +4562,7 @@ async fn paused_reload_replaces_retained_memory_before_the_first_http_and_realti
     for protocol in ["openai-chat", "openai-realtime"] {
         let listener = bind().await;
         let app = AppConfig::from_toml_str(&format!(
-            "version=1\n[memory]\nenabled=true\n[routing]\nbrain='peer'\n[providers.peer]\nkind='vllm'\nprotocol='{protocol}'\nmodel='fixture'\nendpoint='http://{}/v1'",
+            "version=1\ncontrol.engine='tools'\n[memory]\nenabled=true\n[routing]\nbrain='peer'\n[providers.peer]\nkind='vllm'\nprotocol='{protocol}'\nmodel='fixture'\nendpoint='http://{}/v1'",
             listener.local_addr().unwrap()
         )).unwrap();
         let memory = MemoryStore::new(&root, &app.memory.profile).unwrap();
@@ -5415,6 +5417,7 @@ async fn gemini_http_preserves_signed_calls_and_sends_only_the_current_frame() {
         endpoint="http://{}/proxy/v1beta/"
         api_key_env="CARGO_PKG_NAME"
         [control]
+        engine="tools"
         action_block_enabled=true
     "#,
         listener.local_addr().unwrap()
@@ -5853,6 +5856,7 @@ async fn anthropic_thinking_routed_v1_config_builds_extended_thinking_requests()
     let app = AppConfig::from_toml_str(&format!(
         r#"
         version=1
+        control.engine="tools"
         [routing]
         speech="disabled"
         brain="claude"

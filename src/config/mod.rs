@@ -339,6 +339,17 @@ impl Default for RoleRoutes {
     }
 }
 
+/// How a text model drives the desktop. Realtime voice models always use tools.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Engine {
+    /// The model writes one plain command per line. Works with any model.
+    #[default]
+    Script,
+    /// The model calls functions, for models trained on tool use.
+    Tools,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ControlSettings {
@@ -360,6 +371,7 @@ pub struct ControlSettings {
     pub monitor_id: Option<String>,
     pub verify_roi: Option<Rect>,
     pub action_block_enabled: bool,
+    pub engine: Engine,
     pub x11_repeat_key_gap_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_eot: Option<SpeechEotConfig>,
@@ -386,6 +398,7 @@ impl Default for ControlSettings {
             monitor_id: None,
             verify_roi: None,
             action_block_enabled: false,
+            engine: Engine::default(),
             x11_repeat_key_gap_ms: None,
             speech_eot: None,
         }

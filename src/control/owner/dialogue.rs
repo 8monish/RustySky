@@ -189,6 +189,50 @@ pub(super) struct Dialogue {
     _cancel: tokio_util::sync::DropGuard,
 }
 
+/// Longest pause between requests that a step may spend on retries.
+pub(super) const RETRY_ALLOWANCE: Duration = Duration::from_secs(30);
+
+/// What the assistant last told the user, shown in the bar.
+#[derive(Default)]
+pub(super) struct ReplyCard {
+    text: String,
+    /// An action followed, so the next words replace these.
+    closed: bool,
+    /// Set once the turn ended. The card leaves after a reading pause.
+    pub until: Option<Instant>,
+}
+
+impl ReplyCard {
+    const MAX_CHARS: usize = 420;
+
+    fn push(&mut self, delta: &str) {
+        if std::mem::take(&mut self.closed) {
+            self.text.clear();
+        }
+        let room = (Self::MAX_CHARS + 1).saturating_sub(self.text.chars().count());
+        self.text.extend(delta.chars().take(room));
+    }
+
+    fn close(&mut self) {
+        self.closed = true;
+    }
+
+    pub fn settle(&mut self) {
+        let chars = self.text.trim().chars().count() as u64;
+        self.until = (chars > 0).then(|| {
+            Instant::now() + Duration::from_millis(5_000 + 55 * chars).min(Duration::from_secs(30))
+        });
+    }
+
+    pub fn shown(&self) -> Option<Arc<str>> {
+        let text = self.text.trim();
+        match text.char_indices().nth(Self::MAX_CHARS) {
+            Some((end, _)) => Some(format!("{}\u{2026}", &text[..end]).into()),
+            None => (!text.is_empty()).then(|| text.into()),
+        }
+    }
+}
+
 impl Dialogue {
     fn flush_memory(&mut self) {
         if let Some(epoch) = self.epoch
@@ -887,6 +931,7 @@ impl Owner {
             return;
         };
         self.hud_command = Some(Arc::from(text));
+        self.reply = ReplyCard::default();
         self.submit_instant(update, reply).await;
     }
 
@@ -915,6 +960,7 @@ impl Owner {
             BrainInput::Text(text) => Some(Arc::from(text.as_str())),
             _ => None,
         };
+        self.reply = ReplyCard::default();
         let mut work = self.work();
         let request = self.config.capture.clone();
         let scene = self.scene();
@@ -938,7 +984,10 @@ impl Owner {
 
     fn stream_context(&self, deadline: Instant) -> Ctx {
         let mut ctx = self.context(CancellationToken::new());
-        if self.models.capabilities.brain_audio_input || self.config.memory.enabled {
+        if self.models.capabilities.brain_audio_input
+            || self.config.memory.enabled
+            || self.models.brain.paces_steps()
+        {
             // The transport takes a fixed Instant. For retained streams only the
             // owner can enforce the renewable turn deadline, so park that timer
             // beyond the session lifetime. Dropping either stream cancels it.
@@ -1106,6 +1155,17 @@ impl Owner {
         }
     }
 
+    /// The budget covers one step, so a long job never runs out of time while
+    /// it keeps moving.
+    fn renew_step(&mut self) {
+        if self.models.brain.paces_steps()
+            && let Some(brain) = &mut self.dialogue
+            && brain.deadline.is_some()
+        {
+            brain.deadline = Some(Instant::now() + self.brain_timeout);
+        }
+    }
+
     pub(super) fn respond(
         &mut self,
         mut reply: Destination,
@@ -1146,6 +1206,9 @@ impl Owner {
         }
         if let Ok(ResultMsg::Executed { timings, .. }) = &mut result {
             timings.queued = reply.queued;
+        }
+        if reply.tool.is_some() {
+            self.renew_step();
         }
         if let (Some(command_id), Some(brain)) = (reply.tool, &mut self.dialogue)
             && brain.connected()
@@ -1217,7 +1280,10 @@ impl Owner {
                 }
                 return;
             }
-            Ok(BrainStep::Event(event, origin)) => (event, origin),
+            Ok(BrainStep::Event(event, origin)) => {
+                self.renew_step();
+                (event, origin)
+            }
             Ok(BrainStep::Reject(envelope, origin, still)) => {
                 self.respond(
                     Destination {
@@ -1334,6 +1400,7 @@ impl Owner {
                     }
                     return;
                 }
+                self.reply.close();
                 let tool = (!matches!(
                     update,
                     Update::Begin(_) | Update::Delta(_) | Update::Cancelled(_)
@@ -1450,6 +1517,17 @@ impl Owner {
                 }
             }
             BrainEvent::TextDelta(text) => {
+                self.reply.push(&text);
+                // Whole sentences arrive here. A token stream would repaint the
+                // bar dozens of times, so that one is shown when the turn ends.
+                if self.models.brain.paces_steps()
+                    && self.pending.is_none()
+                    && self.job.is_none()
+                    && self.status.state == Running
+                    && let Err(error) = self.present().await
+                {
+                    self.report_error(error);
+                }
                 let _ = self.events.send(SessionEvent::Text(text));
             }
         }

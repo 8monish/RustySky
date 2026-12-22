@@ -121,7 +121,7 @@ pub struct RenderedScene {
 
 pub(super) struct Renderer {
     pub(super) fonts: FontSystem,
-    cache: SwashCache,
+    pub(super) cache: SwashCache,
     pub(super) displays: Vec<crate::desktop::MonitorInfo>,
     recording_type: Option<RecordingType>,
 }
@@ -298,7 +298,7 @@ pub(super) fn line_height(scale: f32) -> u32 {
     ((20. * scale).round() as u32).max(1)
 }
 
-fn wrap_text(
+pub(super) fn wrap_text(
     fonts: &mut FontSystem,
     text: &str,
     width: Option<u32>,

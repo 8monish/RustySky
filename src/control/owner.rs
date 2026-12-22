@@ -136,6 +136,7 @@ pub(super) struct Owner {
     still_notice: Option<(StillExportNotice, Instant)>,
     active_command: Option<ToolCall>,
     hud_command: Option<Arc<str>>,
+    reply: dialogue::ReplyCard,
     hud_seq: Arc<AtomicU64>,
     has_partial: bool,
     review_observation: Option<u64>,
@@ -234,7 +235,15 @@ impl Owner {
             last: None,
             client_observation: None,
             capture_request: config.capture.clone(),
-            brain_timeout: models.brain.turn_timeout().unwrap_or(config.model_timeout),
+            brain_timeout: {
+                let request = models.brain.turn_timeout().unwrap_or(config.model_timeout);
+                if models.brain.paces_steps() {
+                    // One step may repeat a request that got no answer.
+                    request * 2 + dialogue::RETRY_ALLOWANCE
+                } else {
+                    request
+                }
+            },
             config,
             desktop,
             overlay,
@@ -253,6 +262,7 @@ impl Owner {
             still_notice: None,
             active_command: None,
             hud_command: None,
+            reply: dialogue::ReplyCard::default(),
             hud_seq: Arc::default(),
             has_partial: false,
             review_observation: None,
@@ -332,6 +342,7 @@ impl Owner {
                 Some(review) => review.pin.as_ref().map(|_| review.prompt.deadline),
                 None => self.dialogue.as_ref().and_then(|brain| brain.deadline),
             };
+            let reply_until = self.reply.until;
             let backlogged = self.dialogue.as_ref().and_then(Dialogue::backlogged);
             let has_pending = self.pending.is_some();
             let can_request = self.job.is_none() && self.browser_check.is_none();
@@ -375,6 +386,14 @@ impl Owner {
                     Ok(event) => self.overlay_event(event, &mut inputs).await,
                     Err(_) => { let _ = self.interrupt(Terminated).await; }
                 },
+                _ = async { tokio::time::sleep_until(reply_until.unwrap()).await }, if reply_until.is_some() && can_request && !has_pending => {
+                    self.reply = dialogue::ReplyCard::default();
+                    if matches!(self.status.state, Ready | Listening)
+                        && let Err(error) = self.present().await
+                    {
+                        self.report_error(error);
+                    }
+                }
                 reason = async { entry_watch.unwrap().await }, if can_request && entry_watch.is_some() => {
                     self.reject_review(reason).await;
                 }
@@ -837,6 +856,7 @@ impl Owner {
         HudContext {
             generation_id: self.status.generation_id,
             command: self.hud_command.clone(),
+            reply: self.reply.shown(),
             pause_cause: self.status.pause_cause,
             pointing_cue: match self.input_use {
                 InputUse::Pointing(cue) => cue.point,
@@ -1035,12 +1055,20 @@ impl Owner {
                     self.finish_step(reply, approval, Ok(failure));
                     return;
                 }
-                let halt = if progress.is_some_and(|progress| self.progress.record(progress)) {
+                let moved = matches!(progress, Some(gate::ActionProgress::Compared(true)));
+                let (limit, reason) = if self.models.brain.paces_steps() {
+                    (gate::PACED_MISSES, gate::PACED_REASON)
+                } else {
+                    (gate::MISSES, gate::INEFFECTIVE_REASON)
+                };
+                let halt = if progress
+                    .is_some_and(|progress| self.progress.record(progress, limit))
+                {
                     self.status.pause_cause = Some(PauseCause::NoProgress);
-                    Some(gate::INEFFECTIVE_REASON)
-                } else if self.verify_budget.exhausted(&result) {
+                    Some(reason)
+                } else if self.verify_budget.exhausted(&result, moved, limit) {
                     self.status.pause_cause = Some(PauseCause::NoProgress);
-                    Some("Paused after three unsuccessful verifications")
+                    Some("Paused after repeated unsuccessful verifications")
                 } else if matches!(result, Err(ControlError::Desktop(DesktopError::Cancelled))) {
                     Some("Desktop action cancelled")
                 } else {

@@ -11,6 +11,7 @@ pub(crate) mod ollama;
 pub(crate) mod openai_compat;
 pub(crate) mod qwen_omni_realtime;
 pub(crate) mod responses;
+pub(in crate::models) mod script;
 pub(super) mod tools;
 pub(super) mod trace;
 pub(super) mod transport;
@@ -164,11 +165,11 @@ impl Usage {
 pub(super) struct UsageMeter(Arc<std::sync::Mutex<Usage>>);
 
 impl UsageMeter {
-    pub(super) fn record_image(&self) {
+    pub(in crate::models) fn record_image(&self) {
         self.0.lock().unwrap().images_sent += 1;
     }
 
-    pub(super) fn record_retry(&self) {
+    pub(in crate::models) fn record_retry(&self) {
         let mut total = self.0.lock().unwrap();
         total.retries = total.retries.saturating_add(1);
     }

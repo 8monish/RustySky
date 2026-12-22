@@ -1223,6 +1223,13 @@ impl<S: Surfaces> Hud<S> {
         if scene.pill == PillState::Paused && notice.is_some() && face.resume.is_none() {
             return Ok(layout(None));
         }
+        if matches!(
+            scene.pill,
+            PillState::Ready | PillState::Listening | PillState::Running
+        ) && let Some(reply) = &self.context.reply
+        {
+            face.sky_reply(reply, &mut self.renderer.fonts);
+        }
         Ok(face)
     }
 

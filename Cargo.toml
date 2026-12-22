@@ -1,3 +1,6 @@
+[workspace]
+members = ["crates/lines"]
+
 [package]
 name = "rustysky"
 version = "0.5.0"
@@ -48,6 +51,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "json", "stream", "socks"] }
 rmp-serde = "1"
+rustysky-lines = { path = "crates/lines" }
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
 serde_json = "1"

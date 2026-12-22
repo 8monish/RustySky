@@ -1,11 +1,9 @@
 //! Message, tool and image formats for Chat, Messages and Ollama.
 use super::{
-    ModelError, ProfileConfig, anthropic, deepseek,
-    history::HttpEpoch,
-    media, ollama, openai_compat, trace,
+    ModelError, ProfileConfig, anthropic, deepseek, media, ollama, openai_compat, trace,
     transport::{AttemptError, Transport, disable_thinking, invalid_response},
 };
-use crate::models::exchange::bounded::{Assistant, Client, Codec, Settings};
+use crate::models::exchange::bounded::{Assistant, Client, Codec, Prompt, Settings};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -161,7 +159,10 @@ impl Codec for Protocol {
         let last = turn.last_mut().ok_or_else(invalid_response)?;
         let part = match self {
             Self::Ollama { .. } => {
-                last["images"] = json!([data]);
+                match last["images"].as_array_mut() {
+                    Some(images) => images.push(json!(data)),
+                    None => last["images"] = json!([data]),
+                }
                 return Ok(());
             }
             Self::Anthropic { .. } => json!({"type":"image","source":{
@@ -224,7 +225,7 @@ impl Codec for Protocol {
         &self,
         cfg: &Settings,
         declarations: Vec<Value>,
-        epoch: &HttpEpoch,
+        prompt: Prompt<'_>,
         messages: &[Value],
         turn: &[Value],
     ) -> reqwest::RequestBuilder {
@@ -235,14 +236,18 @@ impl Codec for Protocol {
         if let Some(model) = &cfg.model {
             payload["model"] = json!(model);
         }
-        if !epoch.prefix.is_empty() {
-            payload["messages"]
-                .as_array_mut()
-                .unwrap()
-                .insert(0, json!({"role":"user","content":epoch.prefix}));
+        let messages = payload["messages"].as_array_mut().unwrap();
+        if !prompt.reference.is_empty() {
+            messages.insert(0, json!({"role":"user","content":prompt.reference}));
+        }
+        if !prompt.script.is_empty() && !matches!(self, Self::Anthropic { .. }) {
+            messages.insert(0, json!({"role":"system","content":prompt.script}));
         }
         let path = match self {
             Self::Anthropic { thinking_budget } => {
+                if !prompt.script.is_empty() {
+                    payload["system"] = json!([{"type":"text","text":prompt.script}]);
+                }
                 return anthropic::request(
                     &cfg.transport,
                     payload,
@@ -279,10 +284,12 @@ impl Codec for Protocol {
                 "/chat/completions"
             }
         };
-        payload["tools"] = declarations
-            .into_iter()
-            .map(|f| json!({"type":"function","function":f}))
-            .collect();
+        if !declarations.is_empty() {
+            payload["tools"] = declarations
+                .into_iter()
+                .map(|f| json!({"type":"function","function":f}))
+                .collect();
+        }
         cfg.transport.post(path).json(&payload)
     }
 

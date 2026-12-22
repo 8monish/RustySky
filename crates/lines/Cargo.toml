@@ -1,0 +1,12 @@
+[package]
+name = "rustysky-lines"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "The one-command-per-line script that a model writes to drive the desktop"
+license = "MIT"
+publish = false
+
+[dependencies]
+fancy-regex = { version = "0.20.2", default-features = false, features = ["std", "unicode", "perf"] }
+serde_json = "1"
