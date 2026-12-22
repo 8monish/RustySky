@@ -83,6 +83,10 @@ jobs:
             if ($info.ProductVersion -ne "$env:VERSION.0" -or $info.OriginalFilename -ne (Split-Path $program -Leaf)) {
               throw "Wrong version details in ${program}: $info"
             }
+            # A new Windows installation does not have this library.
+            if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($program)) -match 'VCRUNTIME140\.dll') {
+              throw "$program needs the C++ runtime"
+            }
           }
           Compress-Archive -DestinationPath dist/rustysky-${{ matrix.target }}.zip -Path ($programs +
             'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'THIRD_PARTY_LICENSES')
