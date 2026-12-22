@@ -1,62 +1,28 @@
 ---
 name: rustysky
-description: Install RustySky v0.4.2 from checksum-verified release archives, run readiness checks with doctor --json, connect MCP tools into Claude Code, Codex, OpenCode, Cursor, or Antigravity after user confirmation, and configure model providers without modifying existing host settings.
+description: Build and install RustySky v0.4.2 from source, run readiness checks with doctor --json, connect MCP tools into Claude Code, Codex, OpenCode, Cursor, or Antigravity after user confirmation, and configure model providers without modifying existing host settings.
 ---
 
 # RustySky Setup and Integration
 
-Install the single-binary `rustysky` runtime (`~10-14 MB`, Linux/macOS/Windows), verify host readiness with `rustysky doctor --json`, and attach RustySky's desktop tools non-destructively to a coding agent host.
+Install the `rustysky` runtime, verify host readiness with `rustysky doctor --json`, and attach RustySky's desktop tools non-destructively to a coding agent host.
 
 ## 1. Install the binary
 
-Ask the user for confirmation before downloading or installing binaries. When an agent assists with installation, never pipe unverified remote scripts directly into a shell or PowerShell.
+Ask the user for confirmation before installing. There are no prebuilt downloads yet, so build from source with Rust 1.95 or newer:
 
-Download the archive matching the user's platform along with `SHA256SUMS` from the pinned release tag `https://github.com/8monish/rustysky/releases/tag/v0.4.2`:
+```sh
+cargo install --locked --git https://github.com/8monish/rustysky
+```
 
-- `rustysky-x86_64-unknown-linux-gnu.tar.gz` (Linux x86_64, includes `--features wayland`)
-- `rustysky-aarch64-unknown-linux-gnu.tar.gz` (Linux ARM64, includes `--features wayland`)
-- `rustysky-aarch64-apple-darwin.tar.gz` (macOS Apple Silicon)
-- `rustysky-x86_64-apple-darwin.tar.gz` (macOS Intel)
-- `rustysky-x86_64-pc-windows-msvc.zip` (Windows x64)
+Add `--features wayland` on Linux if needed. On Windows without the Visual Studio C++ tools, install the GNU toolchain first and use it for the build:
 
-Verify the SHA-256 checksum against `SHA256SUMS` before extracting, and abort if the hash does not match:
+```powershell
+rustup toolchain install stable-x86_64-pc-windows-gnu
+cargo +stable-x86_64-pc-windows-gnu install --locked --git https://github.com/8monish/rustysky
+```
 
-- **Linux**:
-  ```sh
-  curl -fLO https://github.com/8monish/rustysky/releases/download/v0.4.2/<archive>
-  curl -fLO https://github.com/8monish/rustysky/releases/download/v0.4.2/SHA256SUMS
-  grep '<archive>' SHA256SUMS | sha256sum -c -
-  mkdir -p ~/.local/bin
-  tar -xzf '<archive>' -C ~/.local/bin rustysky
-  chmod +x ~/.local/bin/rustysky
-  ```
-- **macOS**:
-  ```sh
-  curl -fLO https://github.com/8monish/rustysky/releases/download/v0.4.2/<archive>
-  curl -fLO https://github.com/8monish/rustysky/releases/download/v0.4.2/SHA256SUMS
-  grep '<archive>' SHA256SUMS | shasum -a 256 -c -
-  mkdir -p ~/.local/bin
-  tar -xzf '<archive>' -C ~/.local/bin rustysky
-  chmod +x ~/.local/bin/rustysky
-  ```
-- **Windows (PowerShell)**:
-  ```powershell
-  $archive = 'rustysky-x86_64-pc-windows-msvc.zip'
-  Invoke-WebRequest "https://github.com/8monish/rustysky/releases/download/v0.4.2/$archive" -OutFile $archive
-  Invoke-WebRequest "https://github.com/8monish/rustysky/releases/download/v0.4.2/SHA256SUMS" -OutFile SHA256SUMS
-  $expected = (Select-String -Path SHA256SUMS -SimpleMatch $archive | Select-Object -First 1).Line.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)[0].ToLower()
-  $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower()
-  if ($actual -ne $expected) { throw "SHA-256 mismatch for $archive" }
-  $dest = Join-Path $env:LOCALAPPDATA 'RustySky\bin'
-  New-Item -ItemType Directory -Force -Path $dest | Out-Null
-  Expand-Archive -Path $archive -DestinationPath $dest -Force
-  ```
-- **From source with Cargo** (Rust 1.89+; add `--features wayland` on Linux if needed), pinned to a release tag:
-  ```sh
-  cargo install --locked --git https://github.com/8monish/rustysky --tag v0.4.2
-  ```
-
-After installation, ensure the install directory (`~/.local/bin` on Linux/macOS, `%LOCALAPPDATA%\RustySky\bin` on Windows) is on `PATH`. On KDE Plasma Wayland, run `rustysky register` once so KWin authorizes `ScreenShot2`.
+This installs `rustysky`, `rustysky-app` and `rustysky-settings` into `~/.cargo/bin`, which must be on `PATH`. On KDE Plasma Wayland, run `rustysky register` once so KWin authorizes `ScreenShot2`.
 
 ## 2. Check readiness
 

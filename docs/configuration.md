@@ -91,10 +91,14 @@ Under `[control]`:
 
 Under `[ui]`:
 - `locale`: `"en"`, `"zh-cn"`, `"ja"`, `"ko"`, `"es"`, `"pt-br"`, `"ru"`, `"de"`
-- `hud_style`: `"pill"`, `"companion"`, `"tray-only"`
+- `hud_style`: `"sky"` (default), `"pill"`, `"companion"`, `"tray-only"`
+- `hotkey`: `"Ctrl+Space"` by default, or any combination of `Ctrl`, `Alt`, `Shift` and `Win` with a letter, digit, `Space` or `F1` to `F24`. `"off"` disables it. Windows only for now, and only while the resident application runs.
 - `hud_anchor`: `"top-left"`, `"top-right"`, `"middle-left"`, `"middle-right"`, `"bottom-left"`, `"bottom-right"`
 - `hud_scale`: `0.5` to `3.0`
 - `share_annotations`: `false` by default. On Windows, allows only the separate non-interactive passive annotation layer to be shared when display affinity exclusion is effective. Pill, Panel, Canvas, Confirm, review previews, and REC remain excluded.
+
+Under `[memory]`:
+- `enabled`: `false` by default. `instructions`: standing instructions of up to 1500 characters that the model follows in every session, even while memory is off.
 
 Under `[screenshots]`:
 - Still Export is off by default. Set `dir` to a local directory to let the Brain request `save_screenshot` in `"standard"` or `"step_confirm"`. Each save shows a local notice. In `"step_confirm"`, you must approve each save. At most one original pre-action or reviewed frame can be saved per turn. File paths and image bytes stay out of model feedback and memory.

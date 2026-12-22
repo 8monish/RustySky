@@ -18,8 +18,6 @@ Run `rustysky ui` in any terminal (works locally and over SSH):
 
 On narrow terminals (including 79 columns), the layout switches cleanly to a single-column view with compact tabs and printable ASCII fallbacks for Windows Console compatibility.
 
-![RustySky v0.4 terminal console Models view](../assets/rustysky-tui-models.png)
-
 ## 2. Full CLI reference (19 commands)
 
 Every command accepts `--json` for scripting and agent callers, plus `--config <TOML>`, `--locale`, `--hud-style`, `--hud-anchor`, `--hud-scale`, `--skin`, and `--session <wayland|x11>`.

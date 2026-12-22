@@ -124,6 +124,13 @@ THIRD_PARTY_LICENSES/zbus-MIT.txt
 THIRD_PARTY_LICENSES/zocket-MIT.txt
 THIRD_PARTY_LICENSES/hyper-util-MIT.txt
 
+egui and eframe
+Copyright (c) 2018-2026 Emil Ernerfeldt and contributors
+https://github.com/emilk/egui
+Toolkit of the settings window. MIT OR Apache-2.0. It bundles the Ubuntu
+(UFL-1.0), Noto Emoji (OFL-1.1), Hack and emoji-icon-font typefaces. Their
+licenses are in THIRD_PARTY_LICENSES.
+
 RustySky is a modified version of DeskDive v0.4.2
 (https://github.com/lymvista/DeskDive, commit 50f0b03), used under the
 MIT OR Apache-2.0 licenses. The project was renamed and its interface,

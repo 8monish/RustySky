@@ -30,7 +30,8 @@ wayland_restore_token = false
 
 [ui]
 locale = "en"
-hud_style = "pill"
+hud_style = "sky"
+# hotkey = "Ctrl+Space"  # or "off"
 hud_anchor = "top-right"
 hud_scale = 1.0
 share_annotations = false

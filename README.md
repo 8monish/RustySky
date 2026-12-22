@@ -1,1 +1,105 @@
 # RustySky
+
+An open alternative to OpenAI's Skydive, written in Rust. Press a shortcut, say or type what you want, and an AI you choose looks at your screen and works the mouse and keyboard for you.
+
+![The bar on light and dark desktops: ready, typing, listening, paused and working](docs/images/states.png)
+
+- **Your model.** Run one on your own computer with Ollama, LM Studio, llama.cpp or vLLM, or use a key for OpenAI, Anthropic, Google Gemini, DeepSeek, Cerebras, OpenRouter, Groq, Mistral or xAI. Any other server that speaks the OpenAI format works too.
+- **Your other AI apps.** Claude Code, Codex, Cursor, OpenCode, Antigravity and any MCP client can use the same screen, mouse and keyboard.
+- **You stay in charge.** Move the mouse or type and it lets go. Press Esc twice and it stops. Risky actions wait for your confirmation.
+- **Fast.** One native process. No browser engine, no Python, no Node.
+
+RustySky is not affiliated with OpenAI. It is built on [DeskDive](https://github.com/lymvista/DeskDive), which provides the desktop control engine.
+
+## Get started
+
+RustySky is built from source. You need [Rust](https://rustup.rs) 1.95 or newer.
+
+```sh
+git clone https://github.com/8monish/rustysky
+cd rustysky
+cargo build --release
+```
+
+On Windows without the Visual Studio C++ tools, use the GNU toolchain instead:
+
+```powershell
+rustup toolchain install stable-x86_64-pc-windows-gnu
+cargo +stable-x86_64-pc-windows-gnu build --release
+```
+
+Then open `target/release/rustysky-app`. Settings appear on the first start. Pick a provider, press **Find** to list its models, choose one that can see images, and save.
+
+| Program | What it is |
+| --- | --- |
+| `rustysky-app` | Double-click this. It starts RustySky without a console window. |
+| `rustysky` | The application and its command line. |
+| `rustysky-settings` | The settings window. |
+
+Keep the three files in the same folder.
+
+## Use it
+
+| To | Do this |
+| --- | --- |
+| Open the bar | Press **Ctrl + Space**, or click the bar |
+| Send a task | Type it and press Enter |
+| Talk | Click the microphone |
+| Add something while it works | Press **Ctrl + Space** and type. It pauses while you write. |
+| Take over | Move the mouse or type anywhere else |
+| Stop | Press **Esc** twice quickly, or click the stop button |
+| Move the bar | Drag it |
+| Open settings | Right-click the tray icon |
+
+Many code editors use Ctrl + Space for suggestions. Change or turn off the shortcut under **Open RustySky** in settings.
+
+Voice needs a model that listens by itself, such as Gemini Live, or a transcription service, which you choose under **Voice**.
+
+![The settings window](docs/images/settings.png)
+
+## Let other AI apps use your computer
+
+Turn an app on under **Let other AI apps use this computer**, or run:
+
+```sh
+rustysky connect claude-code   # or codex, cursor, opencode, antigravity
+```
+
+For any other MCP client, add a local server with the command `rustysky` and the argument `mcp`. The same confirmations and stop controls apply.
+
+## Privacy
+
+- Your task and pictures of your screen go to the model you choose, and nowhere else. With a model on your computer they never leave it.
+- API keys are kept in `~/.config/rustysky/env`, readable only by your account. They are never written to the settings file.
+- The bar is hidden from screenshots and screen sharing where the system supports it.
+
+An AI that controls a computer can make mistakes, and text on a page or in a file can try to mislead it. Keep **Ask me before** on *Risky actions* or stricter, and watch it with anything you cannot undo. [SECURITY.md](SECURITY.md) explains the limits.
+
+## Performance
+
+Release build on a Windows 11 laptop with 16 threads and 8 GB of memory:
+
+| | |
+| --- | --- |
+| Start to ready | about 0.23 s |
+| Shortcut to a focused bar | about 6 ms (25 ms the first time) |
+| Enter to the model receiving your task and screen | about 165 ms |
+| Memory while idle / working | 49 MB / 103 MB |
+| Processor while idle / working | under 0.5% / about 6% of one core |
+| Program size | 12.5 MB, plus 8.9 MB for the settings window |
+
+These come from a few runs against a stand-in model on the same computer, so they leave out the time a real model takes to think. That will be most of what you wait for.
+
+## Platforms
+
+The Sky bar and settings window are developed and tested on Windows 11. The engine also has Linux and macOS backends from DeskDive. RustySky's own changes have not been tested there, and the global shortcut is Windows only for now.
+
+## More
+
+- [Every setting](docs/configuration.md)
+- [Command line, terminal console and MCP](docs/cli-and-tui.md)
+- [How it works](docs/architecture.md)
+
+## License
+
+MIT or Apache-2.0, at your option. RustySky is a modified version of DeskDive v0.4.2, used under the same licenses. See [NOTICE](NOTICE).

@@ -11,7 +11,7 @@ flowchart TB
     CLI["18 CLI commands\n(--json)"]
     MCP["rustysky mcp / connect\n(Claude Code, Codex, OpenCode, Cursor)"]
     ACP["Local ACP uplinks\n(qwen, gemini, codex-acp, claude-agent-acp)"]
-    HUD["Native HUD & Tray\n(Pill, Companion, Confirm cards)"]
+    HUD["Native HUD & Tray\n(Sky, Pill, Companion, Confirm cards)"]
   end
 
   subgraph L2["2. Resident Daemon & Local Control"]
