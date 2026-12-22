@@ -1,5 +1,12 @@
 use super::{Locale, MsgKey};
 
+/// On macOS this almost always means that the person has not allowed it yet.
+const MONITOR_LOST: &str = if cfg!(target_os = "macos") {
+    "Allow RustySky in Privacy & Security and reopen it."
+} else {
+    "Physical monitor failed; restore it before resuming."
+};
+
 fn col(locale: Locale) -> usize {
     match locale {
         Locale::En => 0,
@@ -3917,7 +3924,7 @@ pub fn lookup(locale: Locale, key: MsgKey) -> &'static str {
             "Externe Eingabe hat die Automatisierung laut Einstellung pausiert.",
         ],
         PauseMonitorLost => [
-            "Physical monitor failed; restore it before resuming.",
+            MONITOR_LOST,
             "物理输入监听已中断，恢复后再继续。",
             "物理入力監視が中断されました。復帰後に再開してください。",
             "물리 입력 감시가 중단되었습니다. 복구 후 다시 시작하세요.",
@@ -7853,7 +7860,7 @@ pub fn lookup_ascii(locale: Locale, key: MsgKey) -> &'static str {
             "Externe Eingabe hat die Automatisierung laut Einstellung pausiert.",
         ],
         PauseMonitorLost => [
-            "Physical monitor failed; restore it before resuming.",
+            MONITOR_LOST,
             "Wuli shuru jianting yi zhongduan, huifu hou zai jixu.",
             "Butsuri nyuuryoku kanshi ga chuudan saremashita. Fukki go ni saikai shite kudasai.",
             "Mulli ipryeok gamsiga jungdandoeeotseumnida. Bokgu hu dasi sijakhaseyo.",

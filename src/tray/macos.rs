@@ -1,28 +1,18 @@
-// Premultiplied black with an antialiased alpha mask. The status bar supplies the tint.
-fn helmet_at(size: usize) -> Vec<u8> {
-    let mut pixels = vec![0; size * size * 4];
-    for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let mut samples = 0;
-        for a in 0..4 {
-            for b in 0..4 {
-                let x =
-                    (((i % size) as f64 + (a as f64 + 0.5) / 4.) * 36. / size as f64 - 18.).abs();
-                let y = ((i / size) as f64 + (b as f64 + 0.5) / 4.) * 36. / size as f64;
-                let shell = x * x + (y - 17.).powi(2) <= 14. * 14.
-                    || (x < 15. && (16.0..=24.0).contains(&y));
-                let visor = (x - 6.).max(0.).powi(2) + (y - 19.).powi(2) <= 5.5 * 5.5;
-                if shell && !visor {
-                    samples += 1;
-                }
-            }
-        }
-        pixel[3] = (255 * samples / 16) as u8;
-    }
-    pixels
-}
-
-fn helmet() -> [u8; 36 * 36 * 4] {
-    helmet_at(36).try_into().unwrap()
+// The mark in black with the pointer cut out. The status bar supplies the tint
+// and reads only the transparency.
+fn mark(size: usize) -> Vec<u8> {
+    let Some(logo) = crate::overlay::logo(size as u32) else {
+        return vec![0; size * size * 4];
+    };
+    logo.pixels()
+        .iter()
+        .flat_map(|pixel| {
+            // The pointer is nearly black and everything around it is light.
+            let light = (f32::from(pixel.demultiply().red()) - 40.) / 60.;
+            let alpha = f32::from(pixel.alpha()) * light.clamp(0., 1.);
+            [0, 0, 0, alpha as u8]
+        })
+        .collect()
 }
 
 const START_RECORDING: isize = 4;
@@ -49,27 +39,18 @@ pub(super) fn start() -> std::sync::Arc<dyn super::TrayHost> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn template_helmet_has_clear_edges_and_transparent_visor() {
-        let pixels = super::helmet();
-        let alpha = |x: usize, y: usize| pixels[(y * 36 + x) * 4 + 3];
-        assert_eq!(alpha(18, 5), 255);
-        assert_eq!(alpha(18, 19), 0);
-        assert_eq!(alpha(18, 29), 255);
-        for y in 0..36 {
-            assert_eq!(alpha(0, y), 0);
-            for x in 0..36 {
-                assert_eq!(alpha(x, y), alpha(35 - x, y));
-            }
-        }
-        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3]));
-        let scale3 = super::helmet_at(54);
-        let alpha3 = |x: usize, y: usize| scale3[(y * 54 + x) * 4 + 3];
-        assert_eq!(alpha3(27, 8), 255);
-        assert_eq!(alpha3(27, 28), 0);
-        for y in 0..54 {
-            for x in 0..27 {
-                assert_eq!(alpha3(x, y), alpha3(53 - x, y));
-            }
+    fn template_is_the_mark_with_a_transparent_pointer() {
+        for size in [36, 54] {
+            let pixels = super::mark(size);
+            let alpha = |x: f32, y: f32| {
+                let at = |v: f32| (v * size as f32) as usize;
+                pixels[(at(y) * size + at(x)) * 4 + 3]
+            };
+            assert_eq!(alpha(0., 0.), 0);
+            assert_eq!(alpha(0.5, 0.5), 0);
+            assert_eq!(alpha(0.2, 0.5), 255);
+            assert_eq!(alpha(0.5, 0.15), 255);
+            assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3]));
         }
     }
 }
@@ -290,7 +271,8 @@ mod native {
             let image =
                 msg!(msg!(class(c"NSImage"), c"alloc", Id), c"initWithSize:", Id, CGSize => size);
             msg!(image, c"autorelease", Id);
-            for (side, pixels) in [(36, super::helmet().to_vec()), (54, super::helmet_at(54))] {
+            for side in [36, 54] {
+                let pixels = super::mark(side);
                 let rep = rgba_bitmap(side, side);
                 if rep.is_null() {
                     return null_mut();

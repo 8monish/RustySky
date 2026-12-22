@@ -97,6 +97,9 @@ pub(crate) static HUD: Mutex<HudState> = Mutex::new(HudState {
 unsafe extern "C" {
     fn CGPreflightPostEventAccess() -> bool;
     fn CGPreflightListenEventAccess() -> bool;
+    fn CGRequestPostEventAccess() -> bool;
+    fn CGRequestListenEventAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
     fn CGEventSourceButtonState(source: Source, button: Button) -> bool;
     // CGEvent::new_scroll_event is behind core-graphics' optional highsierra feature.
     fn CGEventCreateScrollWheelEvent2(
@@ -170,6 +173,16 @@ fn require_permission(granted: bool, setting: &str) -> Result<(), DesktopError> 
         )));
     }
     Ok(())
+}
+
+/// Ask for what is still missing. This also adds the application to the lists
+/// in System Settings, where the person can allow it later.
+pub(crate) fn request_access() {
+    unsafe {
+        CGRequestScreenCaptureAccess();
+        CGRequestPostEventAccess();
+        CGRequestListenEventAccess();
+    }
 }
 
 fn check_access() -> Result<(), DesktopError> {

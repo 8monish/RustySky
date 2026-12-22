@@ -467,3 +467,10 @@ pub enum DesktopError {
     #[error("Desktop operation failed: {0}")]
     Backend(String),
 }
+
+/// Ask the system for access to the screen, the pointer and the keyboard. Only
+/// macOS makes a person allow these for each application.
+pub fn request_access() {
+    #[cfg(target_os = "macos")]
+    macos::request_access();
+}

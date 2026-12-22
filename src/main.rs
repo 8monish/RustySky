@@ -867,6 +867,7 @@ async fn open_app(cli: &Cli) -> Result<(), Error> {
     if running {
         return Ok(settings()?);
     }
+    rustysky::desktop::request_access();
     let process = LocalDaemonProcess::from_cli(cli, app.clone(), config_path.clone());
     tokio::task::spawn_blocking(move || process.start())
         .await?

@@ -23,7 +23,7 @@ RustySky is not affiliated with OpenAI. It is built on [DeskDive](https://github
 The downloads are not signed with a paid developer certificate, so your system asks before the first start:
 
 - **Windows:** choose **More info**, then **Run anyway**.
-- **macOS:** open RustySky once, then allow it under **System Settings > Privacy & Security > Open Anyway**. It also needs **Screen Recording** and **Accessibility** there to see and control the screen.
+- **macOS:** open RustySky once, then allow it under **System Settings > Privacy & Security > Open Anyway**. It then asks for **Screen Recording**, **Accessibility** and **Input Monitoring**, to see the screen, control it, and notice when you take over. After you allow them, quit RustySky from the menu bar and open it again.
 
 `SHA256SUMS` on the [release page](https://github.com/8monish/RustySky/releases/latest) lists the checksum of every file.
 

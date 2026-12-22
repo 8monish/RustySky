@@ -1,7 +1,6 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use futures::{TryStreamExt, stream::BoxStream};
-use tiny_skia::{FillRule, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
 use tokio::sync::{broadcast, oneshot, watch};
 use zbus::object_server::SignalEmitter;
 use zbus::{
@@ -219,57 +218,13 @@ async fn refresh(bus: &Connection, current: Snapshot, registered: bool) -> zbus:
     Ok(())
 }
 
-// Small, static version of the companion. SNI uses network-order ARGB32,
-// while tiny-skia stores premultiplied RGBA.
-fn helmet() -> Vec<u8> {
-    const COAL: u32 = 0x202226;
-    const MILK: u32 = 0xf4f1ea;
-    let mut image = Pixmap::new(32, 32).unwrap();
-    let mut paint = Paint::default();
-    let mut mark = |x: f32, y: f32, dx: f32, dy: f32, width: f32, rgb: u32| {
-        paint.set_color_rgba8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255);
-        if dx == 0. && dy == 0. {
-            let circle = PathBuilder::from_circle(x, y, width / 2.).unwrap();
-            image.fill_path(
-                &circle,
-                &paint,
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
-        } else {
-            let mut path = PathBuilder::new();
-            path.move_to(x, y);
-            path.line_to(x + dx, y + dy);
-            let stroke = Stroke {
-                width,
-                line_cap: LineCap::Round,
-                ..Stroke::default()
-            };
-            image.stroke_path(
-                &path.finish().unwrap(),
-                &paint,
-                &stroke,
-                Transform::identity(),
-                None,
-            );
-        }
+// StatusNotifierItem uses network-order ARGB32, while tiny-skia stores
+// premultiplied RGBA.
+fn mark() -> Vec<u8> {
+    let Some(logo) = crate::overlay::logo(32) else {
+        return vec![0; 32 * 32 * 4];
     };
-    for side in [-1., 1.] {
-        mark(16. + side * 13., 14., 0., 5., 4., COAL);
-        mark(16. + side * 5., 26., side * 5., 2.5, 4., COAL);
-    }
-    mark(16., 15., 0., 0., 26., COAL);
-    mark(16., 15., 0., 0., 24., 0xd94e28);
-    mark(13., 2.5, 6., 0., 2.5, COAL);
-    mark(9., 7.5, 3., -1.5, 1.3, 0xff9871);
-    mark(13., 17., 6., 0., 18., COAL);
-    mark(13., 17., 6., 0., 14., 0x141518);
-    for x in [12., 20.] {
-        mark(x, 15.5, 0., 3., 2.5, MILK);
-    }
-    image
-        .pixels()
+    logo.pixels()
         .iter()
         .flat_map(|pixel| {
             let color = pixel.demultiply();
@@ -353,7 +308,7 @@ fn start_on(builder: Builder<'static>) -> Arc<dyn TrayHost> {
                 let builder = builder.serve_at(
                     ITEM_PATH,
                     Item {
-                        icon: helmet(),
+                        icon: mark(),
                         current: initial,
                         clicks,
                     },
@@ -644,7 +599,11 @@ mod tests {
         let (w, h, bytes) = &pixmaps[0];
         assert_eq!((*w, *h, bytes.len()), (32, 32, 32 * 32 * 4));
         let (pixels, _) = bytes.as_chunks::<4>();
-        assert!(pixels.contains(&[255, 0xd9, 0x4e, 0x28]));
+        // A dark pointer on a light mark.
+        let [alpha, red, ..] = pixels[16 * 32 + 16];
+        assert!(alpha == 255 && red < 60);
+        let [alpha, red, ..] = pixels[16 * 32 + 6];
+        assert!(alpha == 255 && red > 100);
         assert_eq!(pixels[0], [0; 4]);
     }
 
