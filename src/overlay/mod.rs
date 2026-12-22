@@ -166,6 +166,15 @@ pub enum CaptureStrategy {
     Reconstruct,
 }
 
+/// One request and what came of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Chat {
+    pub asked: Option<std::sync::Arc<str>>,
+    pub said: Option<std::sync::Arc<str>>,
+    /// Why the job stopped before it was done.
+    pub problem: Option<std::sync::Arc<str>>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct HudContext {
     /// Local conversational pointer, excluded from shared annotations.
@@ -174,8 +183,8 @@ pub struct HudContext {
     pub notice: Option<crate::i18n::MsgKey>,
     pub generation_id: u64,
     pub command: Option<std::sync::Arc<str>>,
-    /// What the assistant last said, for a style that has room to show it.
-    pub reply: Option<std::sync::Arc<str>>,
+    /// The current exchange, for a style that has room to show it.
+    pub chat: Option<Chat>,
     pub presentation: HudPresentation,
 }
 

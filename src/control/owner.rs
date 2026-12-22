@@ -856,7 +856,12 @@ impl Owner {
         HudContext {
             generation_id: self.status.generation_id,
             command: self.hud_command.clone(),
-            reply: self.reply.shown(),
+            chat: match (self.status.state, self.status.failure.as_deref()) {
+                // Whoever pauses a job wants a clear screen, not its words.
+                (Paused, None) => None,
+                (Paused, problem) => self.reply.shown(problem),
+                _ => self.reply.shown(None),
+            },
             pause_cause: self.status.pause_cause,
             pointing_cue: match self.input_use {
                 InputUse::Pointing(cue) => cue.point,

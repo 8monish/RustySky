@@ -13,6 +13,7 @@ use crate::models::{
     AddressabilityVerdict, OutputId, PlaybackKey, SPEECH_STOP, TurnAuthority,
     brain::{self, PromptEpoch, history::SessionMemory},
 };
+use crate::overlay::Chat;
 
 const DEFERRED_LIMIT: usize = 256;
 const MAX_QUEUED_UPDATES: usize = 8;
@@ -192,9 +193,10 @@ pub(super) struct Dialogue {
 /// Longest pause between requests that a step may spend on retries.
 pub(super) const RETRY_ALLOWANCE: Duration = Duration::from_secs(30);
 
-/// What the assistant last told the user, shown in the bar.
+/// The current request and its answer, shown in the bar.
 #[derive(Default)]
 pub(super) struct ReplyCard {
+    asked: Option<Arc<str>>,
     text: String,
     /// An action followed, so the next words replace these.
     closed: bool,
@@ -202,8 +204,25 @@ pub(super) struct ReplyCard {
     pub until: Option<Instant>,
 }
 
+fn clipped(text: &str, limit: usize) -> Option<Arc<str>> {
+    let text = text.trim();
+    match text.char_indices().nth(limit) {
+        Some((end, _)) => Some(format!("{}\u{2026}", text[..end].trim_end()).into()),
+        None => (!text.is_empty()).then(|| text.into()),
+    }
+}
+
 impl ReplyCard {
     const MAX_CHARS: usize = 420;
+    const MAX_ASKED: usize = 160;
+    const MAX_PROBLEM: usize = 240;
+
+    fn new(asked: Option<&str>) -> Self {
+        Self {
+            asked: asked.and_then(|text| clipped(text, Self::MAX_ASKED)),
+            ..Default::default()
+        }
+    }
 
     fn push(&mut self, delta: &str) {
         if std::mem::take(&mut self.closed) {
@@ -219,17 +238,18 @@ impl ReplyCard {
 
     pub fn settle(&mut self) {
         let chars = self.text.trim().chars().count() as u64;
-        self.until = (chars > 0).then(|| {
+        self.until = (chars > 0 || self.asked.is_some()).then(|| {
             Instant::now() + Duration::from_millis(5_000 + 55 * chars).min(Duration::from_secs(30))
         });
     }
 
-    pub fn shown(&self) -> Option<Arc<str>> {
-        let text = self.text.trim();
-        match text.char_indices().nth(Self::MAX_CHARS) {
-            Some((end, _)) => Some(format!("{}\u{2026}", &text[..end]).into()),
-            None => (!text.is_empty()).then(|| text.into()),
-        }
+    pub fn shown(&self, problem: Option<&str>) -> Option<Chat> {
+        let chat = Chat {
+            asked: self.asked.clone(),
+            said: clipped(&self.text, Self::MAX_CHARS),
+            problem: problem.and_then(|text| clipped(text, Self::MAX_PROBLEM)),
+        };
+        (chat != Chat::default()).then_some(chat)
     }
 }
 
@@ -960,7 +980,7 @@ impl Owner {
             BrainInput::Text(text) => Some(Arc::from(text.as_str())),
             _ => None,
         };
-        self.reply = ReplyCard::default();
+        self.reply = ReplyCard::new(self.hud_command.as_deref());
         let mut work = self.work();
         let request = self.config.capture.clone();
         let scene = self.scene();

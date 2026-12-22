@@ -39,7 +39,7 @@ struct State {
     scene: Option<Scene>,
     presentation: HudPresentation,
     notice: Option<crate::i18n::MsgKey>,
-    reply: Option<std::sync::Arc<str>>,
+    chat: Option<Chat>,
     hides: usize,
     options: HudOptions,
     chrome: Chrome,
@@ -110,12 +110,7 @@ impl FakeOverlay {
             state.chrome.close();
             state.chrome.motion.done = None;
         }
-        state.reply = context.reply.filter(|_| {
-            matches!(
-                scene.pill,
-                PillState::Ready | PillState::Listening | PillState::Running
-            )
-        });
+        state.chat = context.chat.filter(|_| sky::has_chat(&scene.pill));
         state.notice = match scene.pill {
             PillState::Paused => context
                 .pause_cause
@@ -209,7 +204,7 @@ impl FakeOverlay {
             scene: Some(scene),
             presentation,
             notice,
-            reply,
+            chat,
             live,
             ..
         } = &mut *state
@@ -234,8 +229,8 @@ impl FakeOverlay {
             true,
             *notice,
         );
-        if let Some(reply) = reply {
-            layout.sky_reply(reply, &mut render::font_system());
+        if let Some(chat) = chat {
+            layout.sky_chat(chat, &mut render::font_system());
         }
         chrome.configure(&scene.pill, presentation, *live, options, &mut layout);
         if chrome.compact {
@@ -279,7 +274,7 @@ impl FakeOverlay {
             scene: Some(scene),
             presentation,
             notice,
-            reply,
+            chat,
             live,
             ..
         } = &mut *state
@@ -302,8 +297,8 @@ impl FakeOverlay {
             true,
             *notice,
         );
-        if let Some(reply) = reply {
-            layout.sky_reply(reply, &mut renderer.fonts);
+        if let Some(chat) = chat {
+            layout.sky_chat(chat, &mut renderer.fonts);
         }
         chrome.configure(&scene.pill, presentation, *live, options, &mut layout);
         let canvas = renderer.annotations(scene, scene.bounds, presentation, layout.scale)?;

@@ -314,6 +314,10 @@ async fn a_job_runs_line_by_line_over_several_turns_until_it_is_done() {
     }
     drop(requests);
     assert_eq!(job.replies(), ["Almost there", "Wrote hello"]);
+    let chat = job.desk.chat.lock().unwrap().clone().unwrap();
+    assert_eq!(chat.asked.as_deref(), Some("write hello"));
+    assert_eq!(chat.said.as_deref(), Some("Wrote hello"));
+    assert_eq!(chat.problem, None);
 }
 
 #[tokio::test]
@@ -494,6 +498,9 @@ async fn useless_replies_end_the_job_with_a_reason() {
     assert_eq!(job.end().await, SessionState::Paused);
     let failure = job.control.status().await.unwrap().failure.unwrap();
     assert!(failure.contains("no usable command"), "{failure}");
+    let chat = job.desk.chat.lock().unwrap().clone().unwrap();
+    assert_eq!(chat.asked.as_deref(), Some("click"));
+    assert_eq!(chat.problem.as_deref(), Some(failure.as_str()));
     assert_eq!(server.count(), 4);
 }
 
@@ -721,6 +728,7 @@ async fn a_reply_leaves_the_bar_after_a_reading_pause() {
     sleep(Duration::from_secs(10)).await;
     // One more presentation, without the card.
     assert_eq!(desk.scenes.lock().unwrap().len(), presented + 1);
+    assert_eq!(*desk.chat.lock().unwrap(), None);
 }
 
 #[tokio::test(start_paused = true)]
@@ -739,6 +747,7 @@ async fn the_words_of_a_paused_job_do_not_come_back_after_resume() {
     sleep(Duration::from_secs(1)).await;
     control.pause().await.unwrap();
     assert_eq!(*desk.replies.lock().unwrap(), ["Working on it"]);
+    assert_eq!(*desk.chat.lock().unwrap(), None);
     desk.replies.lock().unwrap().clear();
     control.resume().await.unwrap();
     sleep(Duration::from_secs(1)).await;

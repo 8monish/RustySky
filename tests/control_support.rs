@@ -87,6 +87,8 @@ pub struct Harness {
     pub applied: Mutex<Vec<(u64, Primitive)>>,
     pub scenes: Mutex<Vec<Scene>>,
     pub trace: Mutex<Vec<&'static str>>,
+    /// The exchange the bar shows now.
+    pub chat: Mutex<Option<Chat>>,
     /// Every distinct reply the bar was asked to show.
     pub replies: Mutex<Vec<String>>,
     /// The fixture brain reports back after every step.
@@ -352,7 +354,8 @@ impl Overlay for Harness {
                 futures::future::pending::<()>().await;
             }
             *self.pointing_cue.lock().unwrap() = context.pointing_cue;
-            if let Some(reply) = &context.reply {
+            *self.chat.lock().unwrap() = context.chat.clone();
+            if let Some(reply) = context.chat.as_ref().and_then(|chat| chat.said.as_ref()) {
                 let mut replies = self.replies.lock().unwrap();
                 if replies.last().is_none_or(|last| **last != **reply) {
                     replies.push(reply.to_string());

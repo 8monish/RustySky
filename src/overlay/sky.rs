@@ -31,13 +31,31 @@ const LIFT: u32 = 28;
 const LABEL: f32 = 17. / 14.;
 const CAPTION: f32 = 15. / 14.;
 
-/// The reply card above the bar.
-const REPLY_WIDTH: u32 = 440;
-const REPLY_PAD_X: u32 = 18;
-const REPLY_PAD_Y: u32 = 13;
-const REPLY_GAP: u32 = 10;
-const REPLY_RADIUS: u32 = 20;
-const REPLY_WEIGHT: Weight = Weight::MEDIUM;
+/// The chat above the bar.
+const CHAT_WIDTH: u32 = 440;
+const CHAT_PAD_X: u32 = 18;
+const CHAT_PAD_Y: u32 = 12;
+const CHAT_GAP: u32 = 10;
+/// How far a request and its answer lean to their own side.
+const CHAT_INDENT: u32 = 44;
+const CHAT_RADIUS: u32 = 20;
+const CHAT_WEIGHT: Weight = Weight::MEDIUM;
+
+#[derive(Debug, Clone)]
+pub(in crate::overlay) struct Bubble {
+    rect: Rect,
+    text: std::sync::Arc<str>,
+    wrap: u32,
+    tone: Glass,
+}
+
+/// A review card and the text field need the operator's full attention.
+pub(in crate::overlay) fn has_chat(state: &PillState) -> bool {
+    matches!(
+        state,
+        PillState::Ready | PillState::Listening | PillState::Running | PillState::Paused
+    )
+}
 
 /// Extra geometry in bitmap coordinates. Stop, Resume and the text field use the
 /// shared `PillLayout` fields, so the existing hit testing covers them.
@@ -46,8 +64,8 @@ pub(in crate::overlay) struct Sky {
     pub capsule: Rect,
     pub blob: Option<Rect>,
     pub mic: Option<Rect>,
-    /// A card above the bar with what the assistant said.
-    pub reply: Option<(Rect, std::sync::Arc<str>)>,
+    /// Bubbles above the bar, from top to bottom.
+    pub chat: Vec<Bubble>,
     /// Seconds on the HUD clock, used only by the idle motion of the marks.
     pub clock: f32,
 }
@@ -131,7 +149,7 @@ impl PillLayout {
                 capsule: rect(0, top, w, h),
                 blob: Some(rect((w - px(BLOB)) / 2, 0, px(BLOB), px(BLOB))),
                 mic: None,
-                reply: None,
+                chat: vec![],
                 clock: 0.,
             });
             return;
@@ -172,7 +190,7 @@ impl PillLayout {
             capsule: rect(0, 0, w, h),
             blob: None,
             mic,
-            reply: None,
+            chat: vec![],
             clock: 0.,
         });
     }
@@ -186,38 +204,78 @@ impl PillLayout {
         }
     }
 
-    /// Put a card with the assistant's words above the bar. The bar itself
-    /// keeps its place on screen.
-    pub(in crate::overlay) fn sky_reply(
-        &mut self,
-        text: &std::sync::Arc<str>,
-        fonts: &mut FontSystem,
-    ) {
+    /// Put the current exchange above the bar: the request on the right, the
+    /// answer on the left. The bar itself keeps its place on screen.
+    pub(in crate::overlay) fn sky_chat(&mut self, chat: &Chat, fonts: &mut FontSystem) {
         let s = self.scale;
         let px = |n: u32| (s * n as f32).round() as u32;
         let limit = self.host.width.saturating_sub(px(16)).max(px(120));
         let Some(sky) = &mut self.sky else {
             return;
         };
-        let pad = (px(REPLY_PAD_X), px(REPLY_PAD_Y));
-        let wrap = px(REPLY_WIDTH).min(limit).saturating_sub(2 * pad.0);
-        let (w, h) = measure_text(fonts, text, Some(wrap), s * CAPTION, REPLY_WEIGHT);
-        // Whole lines only, and never past the top of the screen.
+        let (pad_x, pad_y, gap) = (px(CHAT_PAD_X), px(CHAT_PAD_Y), px(CHAT_GAP));
+        let widest = px(CHAT_WIDTH).min(limit);
         let line = line_height(s * CAPTION);
-        let room = self
+        // Never past the top of the screen. The newest words get their room first.
+        let mut room = self
             .host
             .height
-            .saturating_sub(self.bounds.height + px(LIFT + REPLY_GAP + 16) + 2 * pad.1);
-        let h = h.min(room / line * line);
-        if h == 0 {
-            return;
+            .saturating_sub(self.bounds.height + px(LIFT + 16));
+        let mut bubbles = vec![];
+        for (text, tone) in [
+            (&chat.problem, Glass::Alert),
+            (&chat.said, Glass::Dark),
+            (&chat.asked, Glass::Voice),
+        ] {
+            let Some(text) = text else {
+                continue;
+            };
+            let indent = px(CHAT_INDENT).min(widest / 8);
+            let wrap = widest.saturating_sub(2 * pad_x + indent).max(1);
+            let (w, h) = measure_text(fonts, text, Some(wrap), s * CAPTION, CHAT_WEIGHT);
+            // Whole lines only.
+            let h = h.min(room.saturating_sub(2 * pad_y + gap) / line * line);
+            if h == 0 {
+                break;
+            }
+            room -= h + 2 * pad_y + gap;
+            bubbles.push(Bubble {
+                rect: Rect {
+                    x: 0,
+                    y: 0,
+                    width: w.min(wrap) + 2 * pad_x,
+                    height: h + 2 * pad_y,
+                },
+                text: text.clone(),
+                wrap,
+                tone,
+            });
         }
-        let card = (w.min(wrap) + 2 * pad.0, h + 2 * pad.1);
-        let width = self.bounds.width.max(card.0);
-        let shift = (
-            ((width - self.bounds.width) / 2) as i32,
-            (card.1 + px(REPLY_GAP)) as i32,
-        );
+        let Some(inner) = bubbles.iter().map(|b| b.rect.width).max() else {
+            return;
+        };
+        bubbles.reverse();
+        let sided = bubbles.len() > 1;
+        let column = if sided {
+            (inner + px(CHAT_INDENT)).min(widest).max(inner)
+        } else {
+            inner
+        };
+        let width = self.bounds.width.max(column);
+        let left = ((width - column) / 2) as i32;
+        let mut top = 0;
+        for bubble in &mut bubbles {
+            let free = (column - bubble.rect.width) as i32;
+            bubble.rect.x = left
+                + match bubble.tone {
+                    _ if !sided => free / 2,
+                    Glass::Voice => free,
+                    _ => 0,
+                };
+            bubble.rect.y = top;
+            top += (bubble.rect.height + gap) as i32;
+        }
+        let shift = (((width - self.bounds.width) / 2) as i32, top);
         for part in [
             Some(&mut self.status),
             self.stop.as_mut(),
@@ -233,15 +291,7 @@ impl PillLayout {
             part.x += shift.0;
             part.y += shift.1;
         }
-        sky.reply = Some((
-            Rect {
-                x: ((width - card.0) / 2) as i32,
-                y: 0,
-                width: card.0,
-                height: card.1,
-            },
-            text.clone(),
-        ));
+        sky.chat = bubbles;
         self.bounds.width = width;
         self.bounds.height += shift.1 as u32;
         (self.bounds.x, self.bounds.y) = self.sky_origin();
@@ -282,14 +332,15 @@ impl PillLayout {
             }
             .contains(x, y)
         };
-        let card = sky.reply.as_ref().is_some_and(|(rect, _)| {
+        let radius_px = (CHAT_RADIUS as f32 * self.scale).round() as u32;
+        let chat = sky.chat.iter().any(|bubble| {
             InputShape {
-                rect: *rect,
-                radius_px: (REPLY_RADIUS as f32 * self.scale).round() as u32,
+                rect: bubble.rect,
+                radius_px,
             }
             .contains(x, y)
         });
-        Some(card || inside(sky.capsule) || sky.blob.is_some_and(inside))
+        Some(chat || inside(sky.capsule) || sky.blob.is_some_and(inside))
     }
 
     pub(in crate::overlay) fn sky_hit(&self, (x, y): (i32, i32)) -> Option<SkyHit> {
@@ -333,14 +384,16 @@ fn linear<'a>(from: (f32, f32), to: (f32, f32), stops: Vec<GradientStop>) -> Opt
     )
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Glass {
     /// Waiting: neutral slate glass.
     Rest,
     /// The microphone is live.
     Voice,
-    /// The caption under the blob.
+    /// The caption under the blob, and what the assistant says.
     Dark,
+    /// Why a job stopped.
+    Alert,
 }
 
 fn glass(pixels: &mut Pixmap, b: Rect, s: f32, tone: Glass) {
@@ -382,9 +435,21 @@ fn pane(pixels: &mut Pixmap, b: Rect, r: f32, s: f32, tone: Glass) {
                 stop_at(1., (24, 27, 34, 240)),
             ],
         ),
+        Glass::Alert => linear(
+            (x, y),
+            (x, bottom),
+            vec![
+                stop_at(0., (150, 48, 48, 240)),
+                stop_at(1., (112, 30, 36, 240)),
+            ],
+        ),
     };
     shade(pixels, &outer, body);
-    let sheen = if tone == Glass::Dark { 26 } else { 58 };
+    let sheen = if matches!(tone, Glass::Dark | Glass::Alert) {
+        26
+    } else {
+        58
+    };
     shade(
         pixels,
         &outer,
@@ -620,24 +685,23 @@ impl Renderer {
             _ => Glass::Rest,
         };
         glass(&mut p, sky.capsule, s, tone);
-        if let Some((card, words)) = &sky.reply {
-            let radius = (REPLY_RADIUS as f32 * s).min(card.height as f32 / 2.);
-            pane(&mut p, *card, radius, s, Glass::Dark);
+        for bubble in &sky.chat {
+            let b = bubble.rect;
+            let radius = (CHAT_RADIUS as f32 * s).min(b.height as f32 / 2.);
+            pane(&mut p, b, radius, s, bubble.tone);
             let px = |n: u32| (s * n as f32).round() as u32;
             let inner = Rect {
-                x: card.x + px(REPLY_PAD_X) as i32,
-                y: card.y + px(REPLY_PAD_Y) as i32,
-                width: card.width.saturating_sub(2 * px(REPLY_PAD_X)),
-                height: card.height.saturating_sub(2 * px(REPLY_PAD_Y)),
+                x: b.x + px(CHAT_PAD_X) as i32,
+                y: b.y + px(CHAT_PAD_Y) as i32,
+                width: b.width.saturating_sub(2 * px(CHAT_PAD_X)),
+                height: b.height.saturating_sub(2 * px(CHAT_PAD_Y)),
             };
-            let wrap = px(REPLY_WIDTH).min(layout.host.width.saturating_sub(px(16)).max(px(120)))
-                - 2 * px(REPLY_PAD_X);
             let mut buffer = wrap_text(
                 &mut self.fonts,
-                words,
-                Some(wrap),
+                &bubble.text,
+                Some(bubble.wrap),
                 s * CAPTION,
-                REPLY_WEIGHT,
+                CHAT_WEIGHT,
             );
             draw_buffer(
                 (&mut self.fonts, &mut self.cache),

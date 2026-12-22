@@ -1221,14 +1221,12 @@ impl<S: Surfaces> Hud<S> {
         }
         // A long explanation must not cost the operator the Resume target.
         if scene.pill == PillState::Paused && notice.is_some() && face.resume.is_none() {
-            return Ok(layout(None));
+            face = layout(None);
         }
-        if matches!(
-            scene.pill,
-            PillState::Ready | PillState::Listening | PillState::Running
-        ) && let Some(reply) = &self.context.reply
+        if sky::has_chat(&scene.pill)
+            && let Some(chat) = &self.context.chat
         {
-            face.sky_reply(reply, &mut self.renderer.fonts);
+            face.sky_chat(chat, &mut self.renderer.fonts);
         }
         Ok(face)
     }

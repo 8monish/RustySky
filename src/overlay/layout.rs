@@ -596,7 +596,7 @@ impl PillLayout {
     pub(super) fn radius(&self) -> u32 {
         if let Some(sky) = &self.sky {
             // The blob and its caption are cut out by their own alpha.
-            return if sky.blob.is_some() || sky.reply.is_some() {
+            return if sky.blob.is_some() || !sky.chat.is_empty() {
                 0
             } else {
                 sky.capsule.height / 2

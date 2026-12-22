@@ -94,7 +94,7 @@ Under `[control]`:
 
 Under `[ui]`:
 - `locale`: `"en"`, `"zh-cn"`, `"ja"`, `"ko"`, `"es"`, `"pt-br"`, `"ru"`, `"de"`
-- `hud_style`: `"sky"` (default), `"pill"`, `"companion"`, `"tray-only"`
+- `hud_style`: `"sky"` (default), `"pill"`, `"companion"`, `"tray-only"`. The Sky bar also shows the current exchange as a small chat: your request, the replies and, when a job stops early, the reason. It leaves a few seconds after the job ends and never appears in screen captures the model receives
 - `hotkey`: `"Ctrl+Space"` by default, or any combination of `Ctrl`, `Alt`, `Shift` and `Win` with a letter, digit, `Space` or `F1` to `F24`. `"off"` disables it. Windows only for now, and only while the resident application runs.
 - `hud_anchor`: `"top-left"`, `"top-right"`, `"middle-left"`, `"middle-right"`, `"bottom-left"`, `"bottom-right"`
 - `hud_scale`: `0.5` to `3.0`
