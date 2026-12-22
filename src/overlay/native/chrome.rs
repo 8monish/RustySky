@@ -29,6 +29,8 @@ pub(in crate::overlay) struct Chrome {
     available: Vec<SkinId>,
     drag: Option<Drag>,
     pill_docked: bool,
+    /// A press on the Sky bar ended without a drag.
+    pub pressed: bool,
 }
 
 impl Chrome {
@@ -222,7 +224,7 @@ impl Chrome {
     pub fn resolved_style(&self, style: HudStyle) -> HudStyle {
         // A hidden tray-only surface or a tucked helmet cannot convey REC.
         // Remember the configured style for the instant recording ends.
-        if self.model.recording.is_active() {
+        if self.model.recording.is_active() && style != HudStyle::Sky {
             return HudStyle::Pill;
         }
         self.tray.resolved_style(style, self.panel.last_visible)
@@ -235,8 +237,10 @@ impl Chrome {
         live: bool,
         options: &HudOptions,
     ) -> bool {
-        live && self.resolved_style(options.style) != HudStyle::Pill
-            && Self::allows_panel(state, presentation)
+        live && !matches!(
+            self.resolved_style(options.style),
+            HudStyle::Pill | HudStyle::Sky
+        ) && Self::allows_panel(state, presentation)
     }
 
     pub fn remember_style(&mut self, style: HudStyle) {
@@ -352,7 +356,11 @@ impl Chrome {
         }
         self.drag = None;
         if !moved {
-            self.toggle(&options.skin);
+            if options.style == HudStyle::Sky && !self.compact {
+                self.pressed = true;
+            } else {
+                self.toggle(&options.skin);
+            }
             return None;
         }
         self.pill_docked |= !self.compact;

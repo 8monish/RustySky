@@ -6,10 +6,11 @@ use crate::{
 };
 use tokio::sync::watch;
 
-pub(crate) fn labels(panel: &QuickPanel) -> [&'static str; 3] {
+pub(crate) fn labels(panel: &QuickPanel) -> [&'static str; 4] {
     let catalog = I18nCatalog::new(panel.settings.locale);
     [
         catalog.text(MsgKey::PanelTitle),
+        catalog.text(MsgKey::PanelSettings),
         catalog.text(MsgKey::PanelOpenConsole),
         catalog.text(MsgKey::PanelQuit),
     ]
@@ -31,9 +32,10 @@ pub(crate) fn replay_label(panel: &QuickPanel) -> Option<(&'static str, uuid::Uu
 type MenuItem = (&'static str, PanelAction);
 
 pub(crate) fn menu_items(panel: &QuickPanel) -> Vec<MenuItem> {
-    let [open, console, quit] = labels(panel);
+    let [open, settings, console, quit] = labels(panel);
     let mut items = vec![
         (open, PanelAction::TogglePanel),
+        (settings, PanelAction::OpenSettings),
         (console, PanelAction::OpenConsole),
         (quit, PanelAction::Quit),
     ];
@@ -61,44 +63,26 @@ pub(crate) fn taskbar_created(
     });
 }
 
-/// Premultiplied BGRA and a matching, WORD-aligned monochrome AND mask.
-pub(crate) fn helmet(size: usize) -> (Vec<[u8; 4]>, Vec<u8>) {
-    let mut pixels = vec![[0; 4]; size * size];
+/// The application mark as premultiplied BGRA, with a matching WORD-aligned
+/// monochrome AND mask.
+pub(crate) fn mark(size: usize) -> (Vec<[u8; 4]>, Vec<u8>) {
     let stride = size.div_ceil(16) * 2;
     let mut mask = vec![0xff; stride * size];
-    for (i, pixel) in pixels.iter_mut().enumerate() {
-        let (x, y) = (i % size, i / size);
-        let mut color = [0u16; 4];
-        for sy in 0..4 {
-            for sx in 0..4 {
-                let sample = |pos: usize, offset: usize| {
-                    ((4 * pos + offset) as f32 + 0.5) * 8. / size as f32
-                };
-                let dx = (sample(x, sx) - 16.).abs();
-                let y = sample(y, sy);
-                let radius = dx * dx + (y - 15.).powi(2);
-                let visor = (dx - 3.).max(0.).powi(2) + (y - 17.).powi(2);
-                let tint = if (dx - 4.).abs() < 1.2 && (y - 17.).abs() < 2.5 {
-                    [234, 241, 244, 255]
-                } else if visor <= 64. {
-                    [24, 21, 20, 255]
-                } else if radius <= 144. {
-                    [40, 78, 217, 255]
-                } else if radius <= 169. || (dx < 15. && (12.0..=21.0).contains(&y)) {
-                    [38, 34, 32, 255]
-                } else {
-                    continue;
-                };
-                for (c, v) in color.iter_mut().zip(tint) {
-                    *c += v;
-                }
+    let Some(logo) = crate::overlay::logo(size as u32) else {
+        return (vec![[0; 4]; size * size], mask);
+    };
+    let pixels = logo
+        .pixels()
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if p.alpha() > 0 {
+                let (x, y) = (i % size, i / size);
+                mask[y * stride + x / 8] &= !(0x80 >> (x % 8));
             }
-        }
-        *pixel = color.map(|v| ((v + 8) / 16) as u8);
-        if pixel[3] > 0 {
-            mask[y * stride + x / 8] &= !(0x80 >> (x % 8));
-        }
-    }
+            [p.blue(), p.green(), p.red(), p.alpha()]
+        })
+        .collect();
     (pixels, mask)
 }
 
@@ -345,7 +329,7 @@ mod os {
     }
 
     fn icon(size: i32) -> HICON {
-        let (pixels, mask) = helmet(size as usize);
+        let (pixels, mask) = mark(size as usize);
         unsafe {
             let color = CreateBitmap(size, size, 1, 32, pixels.as_ptr().cast());
             if color.is_null() {

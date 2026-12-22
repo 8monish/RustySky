@@ -283,7 +283,11 @@ async fn launch(
         });
     }
     let ledger = Arc::new(JsonlLedger::new(root.join("telemetry"))?);
-    let (mut models, runtime, decision) = bind_runtime(&app, &store, ledger.clone())?;
+    let (mut models, mut runtime, decision) = bind_runtime(&app, &store, ledger.clone())?;
+    // The Sky bar opens the microphone on request. A wake word needs it open.
+    let start_muted =
+        resident && hud.style == rustysky::config::HudStyle::Sky && !app.control.wake_enabled;
+    runtime.start_muted = start_muted;
     if matches!(command, Command::Run { dev: true, .. }) {
         models.brain = rustysky::models::brain::with_standalone_trace(models.brain);
     }
@@ -362,7 +366,8 @@ async fn launch(
         (!headless).then(rustysky::tray::platform_tray),
         claim,
         resident.then(|| desktop.clone()),
-    )?;
+    )?
+    .with_muted(start_muted);
     if let Some(recording) = recording {
         server = server.with_recording(recording);
     }
@@ -449,10 +454,15 @@ impl LocalDaemonProcess {
     }
 
     async fn run_until_signal(&self) -> Result<Option<ExitStatusCode>, Error> {
+        let mut hud = self.hud.clone();
+        hud.hotkey = self.app.ui.shortcut().unwrap_or_else(|error| {
+            tracing::warn!("{error}");
+            None
+        });
         let session = launch(
             &Command::Daemon(DaemonCommand::Run),
             self.app.clone(),
-            self.hud.clone(),
+            hud,
             self.config_path.clone(),
             false,
         )
@@ -837,6 +847,48 @@ fn record_error(cli: &Cli, code: &str, message: &str) -> Result<(), Error> {
     }))
 }
 
+/// The desktop entry point. A second launch reaches for the settings, since the
+/// bar of the first one is already on screen.
+async fn open_app(cli: &Cli) -> Result<(), Error> {
+    use rustysky::daemon::spawn_settings;
+    let (config_path, mut app) = management_app_config(cli)?;
+    let settings = || {
+        spawn_settings(&config_path)
+            .then_some(())
+            .ok_or("The settings window is unavailable")
+    };
+    if matches!(cli.command, Some(Command::Settings)) {
+        return Ok(settings()?);
+    }
+    let running = LocalIpcClient::connect_default()
+        .request(IpcRequest::StatusCurrent)
+        .await
+        .is_ok();
+    if running {
+        return Ok(settings()?);
+    }
+    let process = LocalDaemonProcess::from_cli(cli, app.clone(), config_path.clone());
+    tokio::task::spawn_blocking(move || process.start())
+        .await?
+        .map_err(
+            |error| match read_daemon_logs().ok().and_then(|l| l.last().cloned()) {
+                Some(line) => format!("RustySky could not start. {line}"),
+                None => format!("RustySky could not start. {error}"),
+            },
+        )?;
+    let store = EnvFileStore::new(
+        default_config_dir()
+            .ok_or("Home directory unavailable")?
+            .join("env"),
+    );
+    let configured = configure_host_roles(&mut app, &store, false).is_ok()
+        && app.routing.brain.provider() != "disabled";
+    if !configured {
+        settings()?;
+    }
+    Ok(())
+}
+
 async fn execute(mut cli: Cli) -> Result<(), Error> {
     #[cfg(target_os = "linux")]
     let requested_session = cli.session.map(|s| match s {
@@ -911,6 +963,9 @@ async fn execute(mut cli: Cli) -> Result<(), Error> {
         let app = cli_app_config(&cli)?;
         let hud = cli.hud_options(&app);
         return doctor::run(&app, all_routes, auth, cli.json, hud).await;
+    }
+    if matches!(cli.command, Some(Command::App | Command::Settings)) {
+        return open_app(&cli).await;
     }
     if matches!(cli.command, Some(Command::Ui)) {
         let (config_path, app) = management_app_config(&cli)?;

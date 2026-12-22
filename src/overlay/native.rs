@@ -89,6 +89,8 @@ pub(super) enum UiInput {
     Escape,
     FocusLost,
     Redraw,
+    /// The global shortcut.
+    Summon,
 }
 
 #[derive(Clone)]
@@ -266,6 +268,12 @@ impl NativeOverlay {
                         }
                     }
                 }));
+                if let Some(hotkey) = hud.options.hotkey.clone()
+                    && let Err(error) = hud.windows.set_hotkey(hotkey)
+                {
+                    // Another application may own it. The bar still opens by mouse.
+                    tracing::warn!(%error, "Shortcut unavailable");
+                }
                 hud.chrome
                     .start_loader(weak, hud.options.skin.clone(), waker.clone());
                 if ready
@@ -563,6 +571,9 @@ struct Hud<S> {
     expired_presentation: Option<u64>,
     last_panel_gen: Option<u64>,
     options: HudOptions,
+    clock: Instant,
+    // The open editor interrupted work, so it must keep offering Stop.
+    follow_up: bool,
 }
 
 impl<S: Surfaces> Hud<S> {
@@ -618,6 +629,8 @@ impl<S: Surfaces> Hud<S> {
             expired_presentation: None,
             last_panel_gen: Some(0),
             options,
+            clock: Instant::now(),
+            follow_up: false,
             shared,
             context: HudContext::default(),
             animation: Animation::default(),
@@ -1202,7 +1215,10 @@ impl<S: Surfaces> Hud<S> {
                 notice,
             )
         };
-        let face = layout(notice);
+        let mut face = layout(notice);
+        if scene.pill == PillState::Editing && self.follow_up {
+            face.sky_follow_up();
+        }
         // A long explanation must not cost the operator the Resume target.
         if scene.pill == PillState::Paused && notice.is_some() && face.resume.is_none() {
             return Ok(layout(None));
@@ -1212,12 +1228,18 @@ impl<S: Surfaces> Hud<S> {
 
     fn present(&mut self, scene: Scene, authoritative: bool) -> ResultOf<()> {
         let workspace = self.windows.workspace()?;
+        self.follow_up = scene.pill == PillState::Editing
+            && self.scene.as_ref().is_some_and(|old| match old.pill {
+                PillState::Editing => self.follow_up,
+                ref pill => *pill == PillState::Running,
+            });
         let mut layout = self.layout(&scene)?;
         self.windows.review_scroll_hit(None);
         self.chrome.invalidate();
         let mut options = self.options.clone();
-        if layout.notice.is_some()
-            || (scene.pill == PillState::Paused && self.context.pause_cause.is_some())
+        if options.style != HudStyle::Sky
+            && (layout.notice.is_some()
+                || (scene.pill == PillState::Paused && self.context.pause_cause.is_some()))
         {
             options.style = HudStyle::Pill;
         }
@@ -1357,7 +1379,11 @@ impl<S: Surfaces> Hud<S> {
         {
             cues = Cues::default();
         } else if !self.retired {
-            self.shared.trail.lock().unwrap().paint(now, &mut cues);
+            let mut trail = self.shared.trail.lock().unwrap();
+            trail.paint(now, &mut cues);
+            if partial && layout.sky.is_some() && *state == PillState::Running {
+                cues.agent = trail.latest();
+            }
         }
         // The local canvas is updated after splitting off passive annotations.
         if !self.retired
@@ -1420,6 +1446,9 @@ impl<S: Surfaces> Hud<S> {
         }
         if repaint && !compact {
             layout.muted = self.chrome.model.settings.muted;
+            if let Some(sky) = &mut layout.sky {
+                sky.clock = now.saturating_duration_since(self.clock).as_secs_f32();
+            }
             let reflow = *state == PillState::Listening && layout.card.is_none() && !moving;
             if reflow {
                 // Measure from the quiet face at the destination dock. Speech can
@@ -1495,7 +1524,7 @@ impl<S: Surfaces> Hud<S> {
             let pill_input = self
                 .chrome
                 .input(layout)
-                .filter(|_| *state != PillState::Terminated)
+                .filter(|_| *state != PillState::Terminated || layout.sky.is_some())
                 .map(|rect| InputShape {
                     rect,
                     radius_px: if compact { 0 } else { layout.radius() },
@@ -1594,6 +1623,10 @@ impl<S: Surfaces> Hud<S> {
                 // A disappearing focus target must never swallow Stop.
                 let result = self.finish_edit();
                 self.events.send(event);
+                if self.options.style == HudStyle::Sky {
+                    // The bar closes the whole session, not just this turn.
+                    self.shared.actions.send(PanelAction::StopVoice);
+                }
                 return result.map(drop);
             }
             OverlayEvent::BeginEdit if self.desired_editing => return Ok(()),
@@ -1688,6 +1721,23 @@ impl<S: Surfaces> Hud<S> {
         if let Some(event) = event {
             self.emit(event)?;
         } else if source == InputSource::Physical
+            && self.context.presentation == HudPresentation::None
+            && let Some(hit) = layout.sky_hit(point)
+        {
+            match hit {
+                sky::SkyHit::Mic => self.shared.actions.send(PanelAction::StartVoice),
+                sky::SkyHit::Body if *state == PillState::Editing => {}
+                // A press may still become a drag. Its release opens the bar.
+                sky::SkyHit::Body
+                    if press.is_some()
+                        && Chrome::allows_panel(state, &self.context.presentation) =>
+                {
+                    self.chrome
+                        .body_press(layout, point, press, &self.options.skin);
+                }
+                sky::SkyHit::Body => self.shared.actions.send(PanelAction::OpenBar),
+            }
+        } else if source == InputSource::Physical
             && Chrome::allows_panel(state, &self.context.presentation)
         {
             self.chrome
@@ -1700,6 +1750,9 @@ impl<S: Surfaces> Hud<S> {
         let inputs = self.windows.poll()?;
         let retired = self.retire_cues();
         let Some(scene) = &self.scene else {
+            if inputs.iter().any(|i| matches!(i, UiInput::Summon)) {
+                self.shared.actions.send(PanelAction::OpenBar);
+            }
             return Ok(());
         };
         let state = scene.pill.clone();
@@ -1783,6 +1836,15 @@ impl<S: Surfaces> Hud<S> {
                         (source, now, press),
                         active,
                     )?;
+                }
+                UiInput::Summon if self.desired_editing => {
+                    self.finish_edit()?;
+                    self.emit(OverlayEvent::CancelEdit)?;
+                    repaint = true;
+                }
+                UiInput::Summon => {
+                    self.chrome.close();
+                    self.shared.actions.send(PanelAction::OpenBar);
                 }
                 _ if self.hidden != 0 => {}
                 UiInput::Press(x, y)
@@ -1869,6 +1931,9 @@ impl<S: Surfaces> Hud<S> {
                     if let Some(anchor) = self.chrome.pointer(&input, &mut self.options) {
                         self.shared.actions.send(PanelAction::SetHudAnchor(anchor));
                         repaint = true;
+                    }
+                    if std::mem::take(&mut self.chrome.pressed) {
+                        self.shared.actions.send(PanelAction::OpenBar);
                     }
                 }
                 UiInput::Escape if self.chrome.open || self.chrome.dragging() => {
@@ -2008,7 +2073,11 @@ impl<S: Surfaces> Hud<S> {
                 && self.context.presentation == HudPresentation::None
                 && self.transient
                 && (self.fading || self.shared.trail.lock().unwrap().has_samples());
-            if self.replay.is_some() || continuous || self.expanding_since.is_some() {
+            if self.replay.is_some()
+                || continuous
+                || self.expanding_since.is_some()
+                || self.sky_moving()
+            {
                 until(self.next_frame);
             }
             if let Some(at) = self.animation.deadline(self.next_frame, partial) {
@@ -2016,6 +2085,17 @@ impl<S: Surfaces> Hud<S> {
             }
         }
         wait
+    }
+
+    /// Sky marks move only while the agent listens or works. A resting bar
+    /// costs nothing: the worker sleeps until the next message.
+    fn sky_moving(&self) -> bool {
+        self.live
+            && !self.retired
+            && self.layout.as_ref().is_some_and(|l| l.sky.is_some())
+            && self.scene.as_ref().is_some_and(|scene| {
+                matches!(scene.pill, PillState::Listening | PillState::Running)
+            })
     }
 
     fn refresh(
@@ -2029,7 +2109,8 @@ impl<S: Surfaces> Hud<S> {
         let live = self.live && !self.retired;
         let pending = live && self.shared.feedback.lock().unwrap().has_pending();
         let trail = live && self.shared.trail.lock().unwrap().has_samples();
-        let expanding = self.expanding_since.is_some() && now >= self.next_frame;
+        let expanding =
+            (self.expanding_since.is_some() || self.sky_moving()) && now >= self.next_frame;
         let tick = expanding
             || (now >= self.next_frame
                 && (self.replay.is_some()

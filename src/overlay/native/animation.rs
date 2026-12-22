@@ -15,6 +15,8 @@ pub(super) struct MotionTrail {
     generation: Option<u64>,
     seq: Option<u64>,
     samples: VecDeque<(Point, Instant)>,
+    /// The latest pointer position, kept even while the trail is off.
+    latest: Option<Point>,
 }
 
 impl MotionTrail {
@@ -32,16 +34,23 @@ impl MotionTrail {
         self.generation = generation;
         self.samples.clear();
         self.seq = None;
+        self.latest = None;
+    }
+
+    pub(super) fn latest(&self) -> Option<Point> {
+        self.latest
     }
 
     pub(super) fn push(&mut self, cue: &HudCue, point: Point) {
-        if !self.enabled
-            || self.generation != Some(cue.generation_id)
-            || self.seq.is_some_and(|seq| seq >= cue.seq)
+        if self.generation != Some(cue.generation_id) || self.seq.is_some_and(|seq| seq >= cue.seq)
         {
             return;
         }
         self.seq = Some(cue.seq);
+        self.latest = Some(point);
+        if !self.enabled {
+            return;
+        }
         if self.samples.len() == TRAIL_CAPACITY {
             self.samples.pop_front();
         }
@@ -194,6 +203,8 @@ impl FeedbackInbox {
 #[derive(Default, PartialEq)]
 pub(in crate::overlay) struct Cues {
     pub pointing: Option<Point>,
+    /// Where the Sky mark follows the agent's pointer.
+    pub agent: Option<Point>,
     pub trail: Vec<(Point, f32)>,
     pub landing: Option<(Point, f32)>,
     pub paths: Vec<(Point, Point)>,
@@ -428,7 +439,7 @@ impl Canvas {
             [None, None]
         } else {
             [
-                (!chrome.compact).then_some((layout.bounds, layout.radius())),
+                (!chrome.compact).then(|| layout.silhouette()),
                 chrome.view.as_ref().map(|v| (v.bounds, v.radius_px)),
             ]
         };

@@ -14,12 +14,15 @@ use std::{
 };
 
 pub mod credentials;
+mod hotkey;
 pub mod legacy;
 pub mod memory;
 pub mod migrate;
 pub mod persist;
 
 pub use credentials::{CredentialsStore, EnvFileStore, SecretSource, SecretValue};
+use hotkey::HotkeySetting;
+pub use hotkey::{Hotkey, Key};
 pub use memory::{
     EpochSnapshot, MemoryConfig, MemoryProfileId, MemoryRevision, MemorySnapshot, MemoryStore,
 };
@@ -433,8 +436,10 @@ pub enum HudAnchor {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HudStyle {
-    Companion,
+    /// A glass bar that turns into a blob with a caption while the agent works.
     #[default]
+    Sky,
+    Companion,
     Pill,
     TrayOnly,
 }
@@ -449,7 +454,20 @@ pub struct UiSettings {
     pub motion_trail: bool,
     pub hud_anchor: HudAnchor,
     pub hud_style: HudStyle,
+    /// Global shortcut that opens the bar, or `"off"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<String>,
     pub onboarding_completed: bool,
+}
+
+impl UiSettings {
+    pub fn shortcut(&self) -> Result<Option<Hotkey>, String> {
+        self.hotkey
+            .as_deref()
+            .unwrap_or(Hotkey::DEFAULT)
+            .parse::<HotkeySetting>()
+            .map(|v| v.0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

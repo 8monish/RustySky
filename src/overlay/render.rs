@@ -380,7 +380,7 @@ impl Renderer {
         }
     }
 
-    fn text(
+    pub(super) fn text(
         &mut self,
         pixels: &mut Pixmap,
         b: Rect,
@@ -400,7 +400,7 @@ impl Renderer {
         )
     }
 
-    fn editor(
+    pub(super) fn editor(
         &mut self,
         pixels: &mut Pixmap,
         field: Rect,
@@ -927,6 +927,9 @@ impl Renderer {
         phase: Option<HudPhase>,
     ) -> Result<Pixmap, OverlayError> {
         use MsgKey::*;
+        if let Some(sky) = &layout.sky {
+            return self.sky(state, layout, sky, command, phase);
+        }
         let s = layout.scale;
         let px = |n: f32| (s * n).round() as u32;
         let c = I18nCatalog::new(layout.locale);
@@ -1461,6 +1464,12 @@ impl Renderer {
         }
         if !cues.paths.is_empty() {
             self.clip_outputs(marks.pixels, workspace, &marks.damage);
+        }
+        if let Some(p) = cues.agent {
+            let s = self.scale_at(p, s);
+            marks
+                .damage
+                .extend(sky::companion_mark(marks.pixels, point(p), s));
         }
         marks.damage
     }

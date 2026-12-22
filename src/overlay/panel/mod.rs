@@ -18,6 +18,11 @@ pub enum PanelAction {
     Resume,
     Stop,
     ToggleMute,
+    /// Open the Sky text field, reactivating a stopped session.
+    OpenBar,
+    StartVoice,
+    StopVoice,
+    OpenSettings,
     ResetSession,
     ShowAgentPermission,
     SelectSkin(SkinId),
@@ -358,7 +363,7 @@ mod tests {
             Stop,
             ShowAgentPermission,
             ResetSession,
-            OpenConsole,
+            OpenSettings,
             Quit,
         ] {
             assert_eq!(

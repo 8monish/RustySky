@@ -256,6 +256,14 @@ impl DaemonServer {
         })))
     }
 
+    /// Match a control runtime that started with its microphone closed.
+    pub fn with_muted(self, muted: bool) -> Self {
+        self.0
+            .settings
+            .send_modify(|settings| settings.muted = muted);
+        self
+    }
+
     /// Attach the local operator's recorder before cloning the server.
     pub fn with_recording(mut self, controller: RecordingController) -> Self {
         Arc::get_mut(&mut self.0)
@@ -344,7 +352,7 @@ impl DaemonServer {
                     biased;
                     _ = server.0.cancel.cancelled() => break,
                     Some(action) = actions.next() => {
-                        let urgent = matches!(action, PanelAction::Stop | PanelAction::Pause | PanelAction::Quit | PanelAction::TogglePanel);
+                        let urgent = matches!(action, PanelAction::Stop | PanelAction::Pause | PanelAction::Quit | PanelAction::TogglePanel | PanelAction::OpenBar);
                         let target = server.clone();
                         let dispatch = async move {
                             if let IpcResponse::Error {code, ..} = target.panel_action(action).await {
@@ -778,6 +786,37 @@ impl DaemonServer {
                     Failure::Invalid("console_unavailable").into()
                 };
             }
+            OpenSettings => {
+                return if spawn_settings(&self.0.config) {
+                    IpcResponse::Accepted
+                } else {
+                    Failure::Invalid("settings_unavailable").into()
+                };
+            }
+            OpenBar => {
+                // Without a model there is nobody to send the text to.
+                if !self
+                    .control()
+                    .can_route_prompt(CommandOrigin::LocalText, "hello")
+                {
+                    return Box::pin(self.panel_action(OpenSettings)).await;
+                }
+                return match self.control().open_editor().await {
+                    Ok(()) => IpcResponse::Accepted,
+                    Err(error) => Failure::from(error).into(),
+                };
+            }
+            StartVoice => {
+                let control = self.control();
+                if !control.speech_available() {
+                    return Box::pin(self.panel_action(OpenSettings)).await;
+                }
+                if let Err(error) = control.resume().await {
+                    return Failure::from(error).into();
+                }
+                patch.muted = Some(false);
+            }
+            StopVoice => patch.muted = Some(true),
             SetMode(v) => patch.mode = Some(v),
             SetPacing(v) => patch.pacing = Some(v),
             SelectSkin(v) => patch.skin = Some(v),
@@ -901,6 +940,40 @@ impl DaemonServer {
         self.0.settings.send_replace(s.clone());
         self.refresh_panel().await;
         Ok(IpcResponse::Settings(s))
+    }
+}
+
+/// Open the settings window, which ships beside this executable. It is its own
+/// process, so its toolkit is never loaded by the running agent.
+pub fn spawn_settings(config_path: &std::path::Path) -> bool {
+    use std::process::{Child, Command, Stdio};
+    static OPEN: std::sync::Mutex<Option<Child>> = std::sync::Mutex::new(None);
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let mut open = OPEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(child) = open.as_mut()
+        && matches!(child.try_wait(), Ok(None))
+    {
+        return true;
+    }
+    let path = exe.with_file_name(format!("rustysky-settings{}", std::env::consts::EXE_SUFFIX));
+    let spawned = Command::new(path)
+        .arg("--config")
+        .arg(config_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    match spawned {
+        Ok(child) => {
+            *open = Some(child);
+            true
+        }
+        // Minimal builds leave the window out. The console edits the same file.
+        Err(_) => spawn_console(&exe, config_path),
     }
 }
 

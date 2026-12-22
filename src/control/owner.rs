@@ -151,6 +151,8 @@ pub(super) struct Owner {
     playback: Option<BoxFuture<'static, Result<(), AudioError>>>,
     runtime: ControlRuntime,
     muted: bool,
+    /// Where cancelling the text field returns to. None after interrupted work.
+    edit_return: Option<SessionState>,
     authority: authority::Authority,
     voice_grant: Option<GrantLease>,
     memory_reload_task: Option<MemoryReloadTask>,
@@ -263,8 +265,9 @@ impl Owner {
             dialogue: None,
             speech: None,
             playback: None,
+            muted: runtime.start_muted,
             runtime,
-            muted: false,
+            edit_return: None,
             authority: authority::Authority::new(),
             voice_grant: None,
             memory_reload_task: None,
@@ -600,6 +603,9 @@ impl Owner {
             Control::BeginEdit(reply) => {
                 let _ = reply.send(self.begin_edit().await);
             }
+            Control::OpenEditor(reply) => {
+                let _ = reply.send(self.open_editor().await);
+            }
             Control::ReconnectMonitor(reply) => {
                 if self.monitor == MonitorState::Failed {
                     *inputs = self.desktop.events();
@@ -690,7 +696,7 @@ impl Owner {
             }
             OverlayEvent::CancelEdit => {
                 if self.status.state == Editing {
-                    let _ = self.interrupt(Paused).await;
+                    let _ = self.cancel_edit().await;
                 }
             }
             OverlayEvent::ResumeClicked => {
@@ -781,6 +787,16 @@ impl Owner {
             ToggleMute => {
                 self.set_muted(!self.muted).await;
             }
+            OpenBar => {
+                let _ = self.open_editor().await;
+            }
+            StartVoice => {
+                let _ = self.resume().await;
+                self.set_muted(false).await;
+            }
+            StopVoice => {
+                self.set_muted(true).await;
+            }
             SetMode(mode) => {
                 let _ = self.apply_execution_mode(mode).await;
             }
@@ -806,7 +822,7 @@ impl Owner {
             ResetSession => {
                 let _ = self.reset_session(SessionResetReason::UserRequested).await;
             }
-            ShowAgentPermission | ReplayHistory { .. } | OpenConsole => return,
+            ShowAgentPermission | ReplayHistory { .. } | OpenConsole | OpenSettings => return,
         }
         self.refresh_local_panel();
     }

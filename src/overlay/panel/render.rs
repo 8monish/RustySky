@@ -390,14 +390,14 @@ impl Sheet<'_> {
             self.right * 0.4,
         );
         let quit_left = self.right - quit.width - 16.;
-        let console = self.label(
-            self.locale.text(MsgKey::PanelOpenConsole),
+        let settings = self.label(
+            self.locale.text(MsgKey::PanelSettings),
             Type::Value,
             quit_left - 44.,
         );
-        let h = (console.height.max(quit.height) + 12.).max(40.);
+        let h = (settings.height.max(quit.height) + 12.).max(40.);
         for (label, x, action) in [
-            (console, 16., PanelAction::OpenConsole),
+            (settings, 16., PanelAction::OpenSettings),
             (quit, quit_left, PanelAction::Quit),
         ] {
             self.add(

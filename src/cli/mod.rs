@@ -82,6 +82,10 @@ pub enum Command {
     /// Manage the private credentials file.
     #[command(subcommand)]
     Credential(CredentialCommand),
+    /// Start the desktop application, or open its settings if it is running.
+    App,
+    /// Open the settings window.
+    Settings,
     /// Open the terminal console.
     Ui,
     #[command(subcommand)]
@@ -214,6 +218,7 @@ impl Cli {
                 .or_else(|| ui.locale.as_deref().and_then(Locale::from_tag))
                 .unwrap_or_else(Locale::detect_system),
             monitor_id: config.control.monitor_id.clone(),
+            hotkey: None,
         }
     }
 }

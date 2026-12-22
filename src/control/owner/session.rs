@@ -131,7 +131,37 @@ impl Owner {
         if matches!(self.status.state, Terminated | Paused) {
             return Err(ControlError::Blocked(self.status.state));
         }
+        self.edit_return = None;
         self.interrupt(Editing).await
+    }
+
+    pub(super) async fn open_editor(&mut self) -> Result<(), ControlError> {
+        self.require_monitor()?;
+        let from = self.status.state;
+        match from {
+            Reviewing => return Err(ControlError::Blocked(Reviewing)),
+            Editing => return Ok(()),
+            Terminated | Paused => {
+                self.authority.reactivate();
+                self.progress = gate::ProgressGuard::default();
+                self.status.state = Ready;
+                self.status.pause_cause = None;
+            }
+            Ready | Listening | Running => {}
+        }
+        // Opening the field over running work is an interruption. Leaving it
+        // then pauses, so the agent never continues behind the operator's back.
+        self.edit_return = (from != Running).then_some(from);
+        // Entering Editing revokes input authority again until a submission.
+        self.interrupt(Editing).await
+    }
+
+    pub(super) async fn cancel_edit(&mut self) -> Result<(), ControlError> {
+        match self.edit_return.take() {
+            Some(Ready | Listening) => self.resume().await,
+            Some(Terminated) => self.interrupt(Terminated).await,
+            _ => self.interrupt(Paused).await,
+        }
     }
 
     pub(super) async fn resume(&mut self) -> Result<(), ControlError> {

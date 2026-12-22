@@ -216,6 +216,7 @@ pub struct PillLayout {
     pub(super) locale: Locale,
     pub(super) muted: bool,
     pub(super) recording: Option<RecordingMark>,
+    pub(super) sky: Option<sky::Sky>,
     live_width: u32,
 }
 
@@ -344,9 +345,17 @@ impl PillLayout {
             .filter(|s| s.is_finite())
             .unwrap_or(1.)
             .clamp(0.5, 3.);
+        let sky = !trusted && options.style == crate::config::HudStyle::Sky;
+        let (min_w, min_h) = if trusted {
+            (280., 200.)
+        } else if sky {
+            (220., 160.)
+        } else {
+            (204., 44.)
+        };
         let s = requested
-            .min(host.width.max(1) as f32 / if trusted { 280. } else { 204. })
-            .min(host.height.max(1) as f32 / if trusted { 200. } else { 44. });
+            .min(host.width.max(1) as f32 / min_w)
+            .min(host.height.max(1) as f32 / min_h);
         let px = |n: u32| (s * n as f32).round() as u32;
         let empty = rect(0, 0, 0, 0);
         let mut l = Self {
@@ -366,8 +375,14 @@ impl PillLayout {
             locale: options.locale,
             muted: false,
             recording: None,
+            sky: None,
             live_width: 0,
         };
+        if sky {
+            l.sky(state, fonts);
+            l.place_pill(options.top_offset, None, None);
+            return l;
+        }
         let stop_w = (34.
             + (render::measure_text(fonts, c.text(MsgKey::BtnStop), None, s, Weight::SEMIBOLD).0
                 as f32
@@ -505,6 +520,10 @@ impl PillLayout {
             self.bounds.y = y.clamp(host.y, host.y.saturating_add_unsigned(dy));
             return;
         }
+        if anchor.is_none() && self.sky.is_some() {
+            (self.bounds.x, self.bounds.y) = self.sky_origin();
+            return;
+        }
         let left = match anchor {
             Some(TopLeft | MiddleLeft | BottomLeft) => 0,
             Some(_) => dx,
@@ -524,6 +543,9 @@ impl PillLayout {
     /// Grow into the usable space to the left of Stop. Translate the local
     /// controls by exactly the same physical pixels, even at fractional DPI.
     pub(super) fn speech_width(&mut self, fraction: f32) -> bool {
+        if self.sky.is_some() {
+            return false;
+        }
         let available = self.bounds.x.abs_diff(self.host.x) + self.bounds.width;
         let cap = ((448. * self.scale).round() as u32).min(available);
         let extra = cap.saturating_sub(self.live_width);
@@ -557,6 +579,9 @@ impl PillLayout {
             card.summary = card.recording_summary;
             return;
         }
+        if self.sky.is_some() {
+            return;
+        }
         // Use a second baseline in the leading zone. Neither the desktop
         // bounds nor the local action targets depend on the elapsed digits.
         self.status.height = self.bounds.height.saturating_sub(px(16.));
@@ -569,6 +594,14 @@ impl PillLayout {
     }
 
     pub(super) fn radius(&self) -> u32 {
+        if let Some(sky) = &self.sky {
+            // The blob and its caption are cut out by their own alpha.
+            return if sky.blob.is_some() {
+                0
+            } else {
+                sky.capsule.height / 2
+            };
+        }
         (if self.card.is_some() { 18. } else { 22. } * self.scale).round() as u32
     }
 
@@ -580,6 +613,9 @@ impl PillLayout {
     }
 
     pub(super) fn contains(&self, x: i32, y: i32) -> bool {
+        if let Some(inside) = self.sky_contains(x, y) {
+            return inside;
+        }
         InputShape {
             rect: rect(0, 0, self.bounds.width, self.bounds.height),
             radius_px: self.radius(),

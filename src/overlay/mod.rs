@@ -16,6 +16,7 @@ mod macos;
 mod native;
 pub mod panel;
 mod render;
+mod sky;
 #[cfg(all(target_os = "linux", feature = "wayland"))]
 pub(crate) mod wayland;
 #[cfg(target_os = "windows")]
@@ -32,6 +33,7 @@ pub use native::NativeOverlay;
 pub use native::NativeOverlay as X11Overlay;
 pub use panel::PanelAction;
 pub use render::RenderedScene;
+pub use sky::logo;
 
 /// The HUD for this machine. On Linux it follows the same session decision as
 /// the desktop backend, so the two can never disagree about which display
@@ -137,6 +139,8 @@ pub struct HudOptions {
     pub skin: crate::config::SkinId,
     pub locale: crate::i18n::Locale,
     pub monitor_id: Option<String>,
+    /// Set only by the resident application, which owns the global shortcut.
+    pub hotkey: Option<crate::config::Hotkey>,
 }
 
 impl Default for HudOptions {
@@ -146,10 +150,11 @@ impl Default for HudOptions {
             top_offset: DEFAULT_TOP_OFFSET,
             scale: None,
             anchor: crate::config::HudAnchor::default(),
-            style: crate::config::HudStyle::default(),
+            style: crate::config::HudStyle::Pill,
             skin: crate::config::SkinId::default(),
             locale: crate::i18n::Locale::default(),
             monitor_id: None,
+            hotkey: None,
         }
     }
 }
@@ -315,6 +320,12 @@ trait Surfaces {
         Ok(())
     }
     fn set_wake(&mut self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) {}
+    /// Claim a system-wide shortcut that reports `UiInput::Summon`.
+    fn set_hotkey(&mut self, _hotkey: crate::config::Hotkey) -> ResultOf<()> {
+        Err(OverlayError::Unavailable(
+            "Global shortcuts are unavailable on this desktop".into(),
+        ))
+    }
     fn take_canvas_reset(&mut self) -> bool {
         false
     }

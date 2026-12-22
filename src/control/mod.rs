@@ -640,6 +640,7 @@ enum Control {
     Interrupt(Envelope, Update, Reply<Submission>),
     Cancel(u64, Reply<()>),
     BeginEdit(Reply<()>),
+    OpenEditor(Reply<()>),
     Resume(Reply<()>),
     ReconnectMonitor(Reply<()>),
     AcquireGrant(
@@ -673,6 +674,8 @@ pub struct ControlRuntime {
     pub telemetry: Option<(Arc<dyn crate::telemetry::TelemetrySink>, String, String)>,
     pub tray: Option<Arc<dyn crate::tray::TrayHost>>,
     pub handle_panel_locally: bool,
+    /// Leave the microphone closed until the operator asks for it.
+    pub start_muted: bool,
 }
 
 /// Clones address the same owner. Only start_control creates a session.
@@ -680,6 +683,7 @@ pub struct ControlRuntime {
 pub struct ControlHandle {
     pub(crate) interrupt_on_external_input: bool,
     brain_disabled: bool,
+    speech_available: bool,
     controls: mpsc::Sender<Control>,
     requests: mpsc::Sender<Request>,
     outcomes: broadcast::Sender<ReviewOutcome>,
@@ -726,6 +730,7 @@ impl ControlHandle {
         let hud = overlay.events();
         let interrupt_on_external_input = config.interrupt_on_external_input;
         let brain_disabled = crate::models::brain::is_disabled(&models.brain);
+        let speech_available = audio.is_some() && models.capabilities.speech_input;
         let mut owner = owner::Owner::new(config, desktop, overlay, audio, models, runtime);
         let outcomes = owner.outcomes.clone();
         owner.listen();
@@ -735,6 +740,7 @@ impl ControlHandle {
         Ok(Self {
             interrupt_on_external_input,
             brain_disabled,
+            speech_available,
             controls,
             requests,
             outcomes,
@@ -903,6 +909,16 @@ impl ControlHandle {
 
     pub async fn cancel_review(&self, review_id: u64) -> Result<(), ControlError> {
         ask(&self.controls, |tx| Control::Cancel(review_id, tx)).await
+    }
+
+    /// Open the text field from a resting, paused or stopped session. The local
+    /// operator asked for it, so this may reactivate what Stop ended.
+    pub(crate) async fn open_editor(&self) -> Result<(), ControlError> {
+        ask(&self.controls, Control::OpenEditor).await
+    }
+
+    pub(crate) fn speech_available(&self) -> bool {
+        self.speech_available
     }
 
     pub async fn begin_edit(&self) -> Result<(), ControlError> {

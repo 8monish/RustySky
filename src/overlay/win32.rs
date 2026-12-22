@@ -21,8 +21,9 @@ use windows_sys::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::KeyboardAndMouse::{
-                GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE,
-                TRACKMOUSEEVENT, TrackMouseEvent,
+                GetCapture, GetFocus, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
+                RegisterHotKey, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
+                TrackMouseEvent, UnregisterHotKey,
             },
             WindowsAndMessaging::*,
         },
@@ -94,6 +95,7 @@ thread_local! {
 // exports the name only under the separate Controls feature.
 const WM_MOUSELEAVE: u32 = 0x02a3;
 const WAKE: u32 = WM_APP + 1;
+const SUMMON: i32 = 1;
 
 fn emit(input: UiInput) {
     PENDING.with_borrow_mut(|s| s.inputs.push(input));
@@ -115,6 +117,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     };
     match msg {
         WAKE => return 0,
+        WM_HOTKEY if pill && wp == SUMMON as usize => emit(UiInput::Summon),
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
         WM_NCHITTEST => {
             let mut point = POINT { x, y };
@@ -805,6 +808,23 @@ impl Surfaces for Windows {
         Ok(())
     }
 
+    fn set_hotkey(&mut self, hotkey: crate::config::Hotkey) -> ResultOf<()> {
+        let modifiers = [
+            (hotkey.ctrl, MOD_CONTROL),
+            (hotkey.alt, MOD_ALT),
+            (hotkey.shift, MOD_SHIFT),
+            (hotkey.win, MOD_WIN),
+        ]
+        .into_iter()
+        .filter(|(held, _)| *held)
+        .fold(MOD_NOREPEAT, |all, (_, key)| all | key);
+        let key = u32::from(hotkey.key.virtual_key());
+        if unsafe { RegisterHotKey(self.pill.hwnd, SUMMON, modifiers, key) } == 0 {
+            return Err(backend(io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+
     fn set_editing(&mut self, editing: bool) -> Result<(), OverlayError> {
         if editing && self.target.is_none() {
             // The controller has now acknowledged BeginEdit by presenting
@@ -853,6 +873,7 @@ impl Surfaces for Windows {
 
 impl Drop for Windows {
     fn drop(&mut self) {
+        unsafe { UnregisterHotKey(self.pill.hwnd, SUMMON) };
         self.review_scroll_hit(None);
         let _ = self.set_visible(false);
         *VISIBILITY_HOOK.lock().unwrap() = None;

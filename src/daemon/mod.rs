@@ -17,7 +17,7 @@ pub use lifecycle::{
     DaemonStatus, InstanceMetadata, RuntimeSettings, RuntimeSettingsPatch, SteerDelivery,
     SteerReceipt, UplinkInfo, UplinkProgressEntry, UplinkProgressPage,
 };
-pub use server::DaemonServer;
+pub use server::{DaemonServer, spawn_settings};
 pub use uplink::{
     AgentPermissionDecision, AgentPermissionRequest, JobRef, PromptReceipt, UplinkAdaptor,
     UplinkCapabilities, UplinkEvent,
