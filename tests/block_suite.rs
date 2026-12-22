@@ -1,7 +1,7 @@
 #[path = "control_support.rs"]
 pub mod support;
 
-use deskdive::{
+use rustysky::{
     control::*,
     desktop::*,
     models::{BrainEvent, BrainInput, ModelBundle, NoopDecider, brain::MotorMode},
@@ -62,7 +62,7 @@ async fn bounded_opt_in_only() {
 async fn dry_run_previews_without_actuation() {
     let (io, h) = start(ExecutionMode::DryRun, true).await;
     let click = |x| ActionBlockStep::Click {
-        target: deskdive::models::Target::Point(NormPoint { x, y: 0.5 }),
+        target: rustysky::models::Target::Point(NormPoint { x, y: 0.5 }),
         button: MouseButton::Left,
         count: 1,
     };
@@ -85,7 +85,7 @@ async fn dry_run_previews_without_actuation() {
     );
     assert!(matches!(
         previews[1].geometry,
-        deskdive::overlay::PreviewGeometry::Drag {
+        rustysky::overlay::PreviewGeometry::Drag {
             from: (-20, _),
             to: (619, _)
         }
@@ -440,7 +440,7 @@ async fn confirmed_keys_count_once_per_physical_approval() {
 
 #[tokio::test]
 async fn unconfirmed_step_aborts_block_after_counting_landed_click() {
-    use deskdive::models::{Check, Ctx, ModelError, Verdict, Verify};
+    use rustysky::models::{Check, Ctx, ModelError, Verdict, Verify};
 
     struct Verification(Verdict);
     impl Verify for Verification {
@@ -484,7 +484,7 @@ async fn unconfirmed_step_aborts_block_after_counting_landed_click() {
         .await
         .unwrap();
         let click = ActionBlockStep::Click {
-            target: deskdive::models::Target::Query("Save".into()),
+            target: rustysky::models::Target::Query("Save".into()),
             button: MouseButton::Left,
             count: 1,
         };
@@ -570,7 +570,7 @@ async fn brain_can_cancel_block_using_starting_observation_after_step_one() {
 
 mod still {
     use super::*;
-    use deskdive::{
+    use rustysky::{
         i18n::MsgKey,
         overlay::{
             FakeOverlay, HudContext, NoopOverlay, Overlay, OverlayError, OverlayEvent, PillState,

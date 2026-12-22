@@ -522,10 +522,10 @@ impl Surface {
         let wl = shell.compositor.create_surface(&shell.qh, ());
         let configure = Arc::new(Mutex::new(Configure::default()));
         let namespace = match role {
-            Role::Canvas => "deskdive-canvas",
-            Role::Pill => "deskdive-pill",
-            Role::Companion => "deskdive-companion",
-            Role::Panel => "deskdive-panel",
+            Role::Canvas => "rustysky-canvas",
+            Role::Pill => "rustysky-pill",
+            Role::Companion => "rustysky-companion",
+            Role::Panel => "rustysky-panel",
         };
         let layer = shell.shell.get_layer_surface(
             &wl,

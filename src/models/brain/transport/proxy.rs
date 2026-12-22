@@ -208,7 +208,7 @@ mod tests {
         },
     };
 
-    const PROXY_CHILD: &str = "DESKDIVE_PROXY_TEST";
+    const PROXY_CHILD: &str = "RUSTYSKY_PROXY_TEST";
 
     fn proxy_command(test: &str) -> Command {
         let mut command = isolated_test(module_path!(), test);

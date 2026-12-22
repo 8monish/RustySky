@@ -40,7 +40,7 @@ impl ObserveToken {
 // IPC v2's full observation has only a JPEG and desktop metadata. A private
 // APP15 segment after JFIF keeps it a decodable JPEG and the server stateless.
 // Only ObserveSince emits this segment. Never send it on to the model.
-const TAG: &[u8] = b"DeskDive\x01";
+const TAG: &[u8] = b"RustySky\x01";
 const MAX_TOKEN: usize = 1024;
 
 fn after_jfif(jpeg: &[u8]) -> Option<usize> {

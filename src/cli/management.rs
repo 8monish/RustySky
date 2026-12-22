@@ -397,7 +397,7 @@ pub fn dispatch_credentials(
             use std::io::IsTerminal;
             if !stdin && io::stdin().is_terminal() {
                 return Err(ModelError::Config(
-                    "Pipe a credential to DeskDive or use --stdin".into(),
+                    "Pipe a credential to RustySky or use --stdin".into(),
                 ));
             }
             let mut input = String::new();

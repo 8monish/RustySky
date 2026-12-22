@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use deskdive::{
+use rustysky::{
     config::{AppConfig, EnvFileStore, MemoryStore},
     control::*,
     desktop::*,
@@ -216,7 +216,7 @@ async fn old_confirmation_cannot_spend_the_new_review_grant() {
 
 #[tokio::test(start_paused = true)]
 async fn client_managed_review_keeps_its_pin_and_deadline_after_the_caller_leaves() {
-    use deskdive::host::{Host, LocalHost, PostAction, SubmissionOutcome, SubmitOptions};
+    use rustysky::host::{Host, LocalHost, PostAction, SubmissionOutcome, SubmitOptions};
     for reason in [ReviewRejection::TargetChanged, ReviewRejection::Expired] {
         let io = Arc::new(Harness::default());
         let owner = io
@@ -624,7 +624,7 @@ async fn intervention_capability_and_live_input_monitor_are_independent_prerequi
 }
 
 fn isolated_memory(test: &str) -> Option<(ControlConfig, MemoryStore)> {
-    const CHILD: &str = "DESKDIVE_CONTROL_MEMORY_HOME";
+    const CHILD: &str = "RUSTYSKY_CONTROL_MEMORY_HOME";
     if std::env::var_os(CHILD).is_none() {
         let root = tempfile::tempdir().unwrap();
         assert!(
@@ -644,7 +644,7 @@ fn isolated_memory(test: &str) -> Option<(ControlConfig, MemoryStore)> {
     let mut cfg = config();
     cfg.memory.enabled = true;
     let store = MemoryStore::new(
-        deskdive::config::default_config_dir().unwrap(),
+        rustysky::config::default_config_dir().unwrap(),
         &cfg.memory.profile,
     )
     .unwrap();
@@ -774,7 +774,7 @@ timeout_secs = 7
 
 #[tokio::test]
 async fn attached_disabled_brain_rejects_before_contending_for_the_mcp_grant() {
-    use deskdive::{
+    use rustysky::{
         daemon::{DaemonServer, IpcRequest, IpcResponse},
         telemetry::JsonlLedger,
     };

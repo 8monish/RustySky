@@ -203,20 +203,20 @@ fn launcher(intent: &str, target: &str) -> Result<Command, ControlError> {
         if intent == "focus_window" {
             command = Command::new("powershell.exe");
             command.env_remove("PSModulePath");
-            command.env("DESKDIVE_FOCUS", target).args([
+            command.env("RUSTYSKY_FOCUS", target).args([
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "if (!(New-Object -ComObject WScript.Shell).AppActivate($env:DESKDIVE_FOCUS)) { exit 1 }",
+                "if (!(New-Object -ComObject WScript.Shell).AppActivate($env:RUSTYSKY_FOCUS)) { exit 1 }",
             ]);
         } else {
             command = Command::new("powershell.exe");
             command.env_remove("PSModulePath");
-            command.env("DESKDIVE_URL", target).args([
+            command.env("RUSTYSKY_URL", target).args([
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "try { Start-Process -FilePath $env:DESKDIVE_URL -ErrorAction Stop; exit 0 } catch { exit 1 }",
+                "try { Start-Process -FilePath $env:RUSTYSKY_URL -ErrorAction Stop; exit 0 } catch { exit 1 }",
             ]);
         }
     }
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(url_cmd.get_program(), "powershell.exe");
         let url_envs: Vec<_> = url_cmd.get_envs().collect();
         assert!(url_envs.contains(&(
-            std::ffi::OsStr::new("DESKDIVE_URL"),
+            std::ffi::OsStr::new("RUSTYSKY_URL"),
             Some(std::ffi::OsStr::new("https://example.org"))
         )));
         assert!(url_envs.contains(&(std::ffi::OsStr::new("PSModulePath"), None)));
@@ -313,9 +313,9 @@ mod tests {
         assert!(envs.contains(&(std::ffi::OsStr::new("PSModulePath"), None)));
         let url = envs
             .iter()
-            .find_map(|(k, v)| (*k == std::ffi::OsStr::new("DESKDIVE_URL")).then_some(*v))
+            .find_map(|(k, v)| (*k == std::ffi::OsStr::new("RUSTYSKY_URL")).then_some(*v))
             .flatten()
-            .expect("missing DESKDIVE_URL environment variable")
+            .expect("missing RUSTYSKY_URL environment variable")
             .to_os_string();
         (script, url)
     }
@@ -333,14 +333,14 @@ mod tests {
                 [CmdletBinding()] \
                 param([Parameter(Mandatory=$true)][string]$FilePath) \
                 if ($PSBoundParameters['ErrorAction'] -ne 'Stop') {{ throw 'expected -ErrorAction Stop' }} \
-                Set-Content -LiteralPath $env:DESKDIVE_CAPTURE -Value $FilePath -NoNewline \
+                Set-Content -LiteralPath $env:RUSTYSKY_CAPTURE -Value $FilePath -NoNewline \
             }}; \
             {script}"
         );
         let status = std::process::Command::new(command.as_std().get_program())
             .env_remove("PSModulePath")
-            .env("DESKDIVE_URL", &env_url)
-            .env("DESKDIVE_CAPTURE", &capture)
+            .env("RUSTYSKY_URL", &env_url)
+            .env("RUSTYSKY_CAPTURE", &capture)
             .args(["-NoProfile", "-NonInteractive", "-Command", &wrapped])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -364,15 +364,15 @@ mod tests {
                 [CmdletBinding()] \
                 param([Parameter(Mandatory=$true)][string]$FilePath) \
                 if ($PSBoundParameters['ErrorAction'] -ne 'Stop') {{ throw 'expected -ErrorAction Stop' }} \
-                Set-Content -LiteralPath $env:DESKDIVE_CAPTURE -Value $FilePath -NoNewline; \
+                Set-Content -LiteralPath $env:RUSTYSKY_CAPTURE -Value $FilePath -NoNewline; \
                 throw 'simulated Start-Process failure' \
             }}; \
             {script}"
         );
         let status = std::process::Command::new(command.as_std().get_program())
             .env_remove("PSModulePath")
-            .env("DESKDIVE_URL", &env_url)
-            .env("DESKDIVE_CAPTURE", &marker)
+            .env("RUSTYSKY_URL", &env_url)
+            .env("RUSTYSKY_CAPTURE", &marker)
             .args(["-NoProfile", "-NonInteractive", "-Command", &wrapped])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

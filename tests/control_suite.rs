@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use deskdive::{
+use rustysky::{
     audio::{AudioBackend, AudioError, Pcm},
     control::*,
     desktop::{
@@ -112,7 +112,7 @@ fn duplex_harness() -> Arc<Harness> {
 }
 
 async fn dormant_control() -> (Arc<Harness>, ControlHandle) {
-    use deskdive::models::{ConnectionId, brain::history::EpochId};
+    use rustysky::models::{ConnectionId, brain::history::EpochId};
     let io = duplex_harness();
     let control = io.start().await;
     control
@@ -323,8 +323,8 @@ async fn a_capture_only_desktop_can_be_watched_but_never_driven() {
         }),
         Update::Ready(Action::Text("hello".into())),
         // Each of these would start a process or send input.
-        semantic("open_url", "deskdive-test://never"),
-        semantic("launch_app", "deskdive-no-such-app"),
+        semantic("open_url", "rustysky-test://never"),
+        semantic("launch_app", "rustysky-no-such-app"),
         semantic("focus_window", "Editor"),
         semantic("clipboard_paste", "hello"),
         semantic("click", "OK"),
@@ -661,7 +661,7 @@ async fn quartz_control(mode: ExecutionMode) -> (Arc<QuartzDesktop>, ControlHand
 
 #[tokio::test]
 async fn unknown_focus_requires_a_named_private_review_for_each_operation() {
-    use deskdive::overlay::ReviewAction;
+    use rustysky::overlay::ReviewAction;
     for mode in [ExecutionMode::Standard, ExecutionMode::StepConfirm] {
         let (desktop, control) = quartz_control(mode).await;
         let io = &desktop.io;
@@ -3215,8 +3215,8 @@ async fn idle_speech_wins_over_simultaneous_brain_completion() {
     assert_eq!(io.brains.lock().unwrap().len(), 2);
 }
 
-fn passthrough_speech() -> Arc<dyn deskdive::models::Speech> {
-    deskdive::models::speech::build(
+fn passthrough_speech() -> Arc<dyn rustysky::models::Speech> {
+    rustysky::models::speech::build(
         &ProfileConfig {
             adapter: "passthrough".into(),
             model: None,
@@ -3252,7 +3252,7 @@ async fn duplex_speech_keeps_bounded_deadline_and_passthrough_ignores_idle_deadl
     tx.unbounded_send(vec![7, 8]).unwrap();
     assert_eq!(
         futures::TryStreamExt::try_next(&mut stream).await.unwrap(),
-        Some(deskdive::models::SpeechEvent::Audio(vec![7, 8]))
+        Some(rustysky::models::SpeechEvent::Audio(vec![7, 8]))
     );
     cancel.cancel();
     assert!(matches!(
@@ -3264,12 +3264,12 @@ async fn duplex_speech_keeps_bounded_deadline_and_passthrough_ignores_idle_deadl
         io: Arc<Harness>,
         deadlines: Arc<std::sync::Mutex<Vec<Instant>>>,
     }
-    impl deskdive::models::Speech for SpeechDeadlineRecorder {
+    impl rustysky::models::Speech for SpeechDeadlineRecorder {
         fn open(
             &self,
             ctx: Ctx,
-            input: deskdive::models::Input<Pcm>,
-        ) -> deskdive::models::Output<deskdive::models::SpeechEvent> {
+            input: rustysky::models::Input<Pcm>,
+        ) -> rustysky::models::Output<rustysky::models::SpeechEvent> {
             self.deadlines.lock().unwrap().push(ctx.deadline);
             self.io.open(ctx, input)
         }
@@ -3310,12 +3310,12 @@ async fn brain_error_during_local_review_reports_error_without_cancelling_review
     struct FailBrain {
         tx: Arc<std::sync::Mutex<Option<BrainFeed>>>,
     }
-    impl deskdive::models::Brain for FailBrain {
+    impl rustysky::models::Brain for FailBrain {
         fn open(
             &self,
             _ctx: Ctx,
-            _input: deskdive::models::Input<BrainInput>,
-        ) -> deskdive::models::Output<BrainEvent> {
+            _input: rustysky::models::Input<BrainInput>,
+        ) -> rustysky::models::Output<BrainEvent> {
             let (tx, rx) = futures::channel::mpsc::unbounded();
             *self.tx.lock().unwrap() = Some(tx);
             Box::pin(rx)
@@ -3513,12 +3513,12 @@ async fn brain_eof_during_playback_preserves_active_microphone_recognizer() {
         calls: Arc<std::sync::atomic::AtomicUsize>,
         drop_first: Arc<tokio::sync::Notify>,
     }
-    impl deskdive::models::Brain for ClosingBrain {
+    impl rustysky::models::Brain for ClosingBrain {
         fn open(
             &self,
             _ctx: Ctx,
-            mut input: deskdive::models::Input<BrainInput>,
-        ) -> deskdive::models::Output<BrainEvent> {
+            mut input: rustysky::models::Input<BrainInput>,
+        ) -> rustysky::models::Output<BrainEvent> {
             let call = self.calls.fetch_add(1, Ordering::Relaxed);
             let drop_first = self.drop_first.clone();
             if call == 0 {
@@ -3734,7 +3734,7 @@ impl GatedDuplex {
     async fn connect_with(
         io: Arc<Harness>,
         desktop: Arc<dyn DesktopBackend>,
-        speech: Arc<dyn deskdive::models::Speech>,
+        speech: Arc<dyn rustysky::models::Speech>,
     ) -> (Arc<Self>, ControlHandle) {
         let duplex = Arc::new(Self {
             io: io.clone(),
@@ -3767,7 +3767,7 @@ impl GatedDuplex {
     }
 }
 
-impl deskdive::models::Brain for GatedDuplex {
+impl rustysky::models::Brain for GatedDuplex {
     fn open(&self, _: Ctx, input: Input<BrainInput>) -> Output<BrainEvent> {
         *self.input.lock().unwrap() = Some(input);
         let mut events = self.events.0.lock().unwrap();
@@ -5129,7 +5129,7 @@ async fn instant_commands_use_the_desktop_and_leave_brain_for_other_prompts() {
 async fn instant_urls_use_the_native_launcher_and_require_destructive_review() {
     use std::{env, fs, os::unix::fs::PermissionsExt};
 
-    const LOG: &str = "DESKDIVE_TEST_INSTANT_URL_LOG";
+    const LOG: &str = "RUSTYSKY_TEST_INSTANT_URL_LOG";
     let Some(log) = env::var_os(LOG) else {
         // Give only this test process a fake xdg-open, with no browser or network.
         let dir = tempfile::tempdir().unwrap();
@@ -5140,7 +5140,7 @@ async fn instant_urls_use_the_native_launcher_and_require_destructive_review() {
                 "#!/bin/sh\n",
                 "[ \"$#\" -eq 1 ] || exit 1\n",
                 "[ \"$1\" != \"https://example.com/delete/fail\" ] || exit 7\n",
-                "printf '%s\\n' \"$1\" >> \"$DESKDIVE_TEST_INSTANT_URL_LOG\"\n",
+                "printf '%s\\n' \"$1\" >> \"$RUSTYSKY_TEST_INSTANT_URL_LOG\"\n",
             ),
         )
         .unwrap();
@@ -5481,7 +5481,7 @@ struct WakingBrain {
     cancel: Arc<std::sync::Mutex<Option<BrainEvent>>>,
 }
 
-impl deskdive::models::Brain for WakingBrain {
+impl rustysky::models::Brain for WakingBrain {
     fn open(&self, _: Ctx, input: Input<BrainInput>) -> Output<BrainEvent> {
         *self.input.lock().unwrap() = Some(input);
         let mut rx = self.events.stream();
@@ -5625,7 +5625,7 @@ struct CoopBrain {
     budget_exhausted: Arc<std::sync::atomic::AtomicBool>,
 }
 
-impl deskdive::models::Brain for CoopBrain {
+impl rustysky::models::Brain for CoopBrain {
     fn open(&self, _: Ctx, input: Input<BrainInput>) -> Output<BrainEvent> {
         use futures::{FutureExt as _, stream};
         use std::task::Poll;
@@ -6133,10 +6133,10 @@ async fn instant_tab_switch_rechecks_live_focus_before_sending_key() {
 async fn voice_tab_switch_from_listening_retires_generation() {
     struct NextTabSpeech;
 
-    impl deskdive::models::Speech for NextTabSpeech {
-        fn open(&self, _ctx: Ctx, input: Input<Pcm>) -> Output<deskdive::models::SpeechEvent> {
+    impl rustysky::models::Speech for NextTabSpeech {
+        fn open(&self, _ctx: Ctx, input: Input<Pcm>) -> Output<rustysky::models::SpeechEvent> {
             input
-                .map(|_| Ok(deskdive::models::SpeechEvent::Final("next tab".into())))
+                .map(|_| Ok(rustysky::models::SpeechEvent::Final("next tab".into())))
                 .boxed()
         }
     }
@@ -6323,7 +6323,7 @@ async fn click_confirm(
     io: &support::Harness,
     control: &ControlHandle,
     id: u64,
-) -> Result<ResultMsg, Arc<deskdive::control::ControlError>> {
+) -> Result<ResultMsg, Arc<rustysky::control::ControlError>> {
     let mut outcomes = control.review_outcomes();
     io.confirm(id);
     let (attempt, result) = tokio::time::timeout(Duration::from_secs(3), outcomes.recv())
@@ -6336,7 +6336,7 @@ async fn click_confirm(
 
 #[tokio::test]
 async fn dry_run_locates_and_returns_the_numbered_hud_preview_without_actuating() {
-    use deskdive::overlay::HudPresentation;
+    use rustysky::overlay::HudPresentation;
     let io = Arc::new(Harness::default());
     io.capture_only.store(true, Ordering::Relaxed);
     let control = io
@@ -6424,7 +6424,7 @@ async fn changed_pixels_or_invalid_locations_cannot_authorize_a_query() {
 
 #[tokio::test]
 async fn review_listens_for_early_stop_but_spoken_confirmation_has_no_authority() {
-    use deskdive::models::SpeechEvent::*;
+    use rustysky::models::SpeechEvent::*;
     let recorder = Recorder::listening(false);
     let control = recorder.start().await;
     review(&control, delete()).await;
@@ -6439,7 +6439,7 @@ async fn review_listens_for_early_stop_but_spoken_confirmation_has_no_authority(
 #[tokio::test]
 async fn russian_speech_can_stop_or_pause_review_but_never_approve_it() {
     use SessionState::{Paused, Terminated};
-    use deskdive::models::SpeechEvent::{Final, Partial};
+    use rustysky::models::SpeechEvent::{Final, Partial};
 
     for (event, expected) in [
         (Partial("СТОП!".into()), Terminated),
@@ -6468,7 +6468,7 @@ async fn russian_speech_can_stop_or_pause_review_but_never_approve_it() {
 
 #[tokio::test]
 async fn wake_filters_pcm_and_background_before_provisional_and_committed_commands() {
-    use deskdive::models::SpeechEvent::*;
+    use rustysky::models::SpeechEvent::*;
     let recorder = Recorder::listening(true);
     let io = &recorder.io;
     let control = start_control(
@@ -6515,7 +6515,7 @@ async fn wake_filters_pcm_and_background_before_provisional_and_committed_comman
 
 #[tokio::test]
 async fn dictated_text_is_sliced_only_from_committed_asr() {
-    use deskdive::models::SpeechEvent::*;
+    use rustysky::models::SpeechEvent::*;
     let recorder = Recorder::listening(false);
     let control = recorder.start().await;
     recorder
@@ -6540,7 +6540,7 @@ async fn dictated_text_is_sliced_only_from_committed_asr() {
 
 #[test]
 fn heard_prefix_requires_matching_playback_evidence() {
-    use deskdive::{
+    use rustysky::{
         audio::{MockAudio, PlaybackPosition, heard_prefix},
         models::{OutputId, PlaybackKey, PlaybackPrecision::*, brain::history::EpochId},
     };
@@ -6574,7 +6574,7 @@ fn heard_prefix_requires_matching_playback_evidence() {
 
 #[tokio::test]
 async fn barge_in_samples_the_active_output_before_flushing() {
-    use deskdive::{
+    use rustysky::{
         audio::{MockAudio, PlaybackPosition},
         models::PlaybackPrecision::*,
     };
@@ -6640,7 +6640,7 @@ async fn barge_in_samples_the_active_output_before_flushing() {
 
 #[tokio::test]
 async fn streaming_previews_skip_addressability_and_only_finals_reach_the_decider() {
-    use deskdive::models::{decider::*, speech};
+    use rustysky::models::{decider::*, speech};
     use tokio::{io::AsyncWriteExt, net::TcpListener};
     type Request = (Ctx, String, Vec<String>);
     struct Decisions(tokio::sync::mpsc::UnboundedSender<Request>);
@@ -6775,7 +6775,7 @@ async fn streaming_previews_skip_addressability_and_only_finals_reach_the_decide
 
 #[tokio::test]
 async fn replaced_utterance_cannot_commit_after_a_local_command() {
-    use deskdive::models::SpeechEvent::*;
+    use rustysky::models::SpeechEvent::*;
     let recorder = Recorder::listening(false);
     let control = recorder.start().await;
     recorder.recognition.push(Ok(SpeechStarted));
@@ -6803,7 +6803,7 @@ async fn replaced_utterance_cannot_commit_after_a_local_command() {
 
 #[tokio::test]
 async fn wake_words_with_local_decider_do_not_drop_stripped_command() {
-    use deskdive::models::{LocalDecider, SpeechEvent::*};
+    use rustysky::models::{LocalDecider, SpeechEvent::*};
     let recorder = Recorder::listening(true);
     let io = &recorder.io;
     let control = start_control(
@@ -6862,7 +6862,7 @@ async fn hud_editing_remember_returns_to_active_state() {
 
 #[tokio::test]
 async fn noop_overlay_refuses_confirmation_gated_actions_outside_mcp() {
-    use deskdive::{overlay::NoopOverlay, ui_copy::ERR_REVIEW_UNAVAILABLE};
+    use rustysky::{overlay::NoopOverlay, ui_copy::ERR_REVIEW_UNAVAILABLE};
 
     let io = Arc::new(Harness::default());
     let control = io
@@ -6931,7 +6931,7 @@ async fn noop_overlay_refuses_confirmation_gated_actions_outside_mcp() {
 
 #[tokio::test]
 async fn noop_overlay_step_confirm_refuses_safe_action_without_entering_reviewing() {
-    use deskdive::{overlay::NoopOverlay, ui_copy::ERR_REVIEW_UNAVAILABLE};
+    use rustysky::{overlay::NoopOverlay, ui_copy::ERR_REVIEW_UNAVAILABLE};
 
     let io = Arc::new(Harness::default());
     let control = io
@@ -6964,7 +6964,7 @@ async fn noop_overlay_step_confirm_refuses_safe_action_without_entering_reviewin
 
 #[tokio::test]
 async fn noop_overlay_mixed_action_block_aborts_on_destructive_step_without_reviewing() {
-    use deskdive::{overlay::NoopOverlay, ui_copy::ERR_REVIEW_UNAVAILABLE};
+    use rustysky::{overlay::NoopOverlay, ui_copy::ERR_REVIEW_UNAVAILABLE};
 
     let io = Arc::new(Harness::default());
     let control = io
@@ -7018,7 +7018,7 @@ async fn noop_overlay_mixed_action_block_aborts_on_destructive_step_without_revi
 
 #[tokio::test]
 async fn noop_overlay_refusal_does_not_leave_stale_review_observation() {
-    use deskdive::{desktop::FakeDesktop, overlay::NoopOverlay, ui_copy::ERR_REVIEW_UNAVAILABLE};
+    use rustysky::{desktop::FakeDesktop, overlay::NoopOverlay, ui_copy::ERR_REVIEW_UNAVAILABLE};
 
     let io = Arc::new(Harness::default());
     let desktop = Arc::new(FakeDesktop::new());
@@ -7633,7 +7633,7 @@ async fn focus_window_recaptures_when_focus_shifts_during_window_enumeration() {
 
 #[tokio::test(start_paused = true)]
 async fn slow_capture_and_card_presentation_leave_the_full_physical_review_window() {
-    use deskdive::overlay::{Overlay, OverlayError, PresentationSlot, Scene};
+    use rustysky::overlay::{Overlay, OverlayError, PresentationSlot, Scene};
     struct SlowHud(Arc<Harness>);
     impl Overlay for SlowHud {
         fn presentation_slot(&self) -> &PresentationSlot {

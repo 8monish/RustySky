@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use deskdive::{
+use rustysky::{
     desktop::{NormPoint, Observation, Rect},
     models::{
         BrainEvent, BrainInput, Check, Ctx, ModelError, MotorEvent, MotorGoal, MotorStatus,
@@ -34,7 +34,7 @@ verify = "os"
 [profiles.fast]
 adapter = "deepseek-chat"
 model = "test"
-api_key_env = "DESKDIVE_ROUTING_SUITE_MISSING_42"
+api_key_env = "RUSTYSKY_ROUTING_SUITE_MISSING_42"
 
 [profiles.unused]
 adapter = "gemini-live"
@@ -49,7 +49,7 @@ fn active_profile_diagnostic_names_only_the_missing_variable_and_profile() {
     assert_eq!(
         error.to_string(),
         ERR_MISSING_ENV
-            .replacen("{}", "DESKDIVE_ROUTING_SUITE_MISSING_42", 1)
+            .replacen("{}", "RUSTYSKY_ROUTING_SUITE_MISSING_42", 1)
             .replacen("{}", "fast", 1)
     );
 }
@@ -172,8 +172,8 @@ async fn serve(listener: &TcpListener, role: &str, key: &str, reply: &str) -> Va
 
 #[test]
 fn local_engines_keep_their_endpoint_and_credentials_across_protocols() {
-    use deskdive::config::{CredentialsStore, EnvFileStore, ProviderConfig, SecretSource};
-    use deskdive::models::{CapabilityRole, Catalog, CredentialRef, Tariff};
+    use rustysky::config::{CredentialsStore, EnvFileStore, ProviderConfig, SecretSource};
+    use rustysky::models::{CapabilityRole, Catalog, CredentialRef, Tariff};
     let dir = tempfile::tempdir().unwrap();
     let store = EnvFileStore::new(dir.path().join("env"));
     for (kind, endpoint) in [
@@ -214,8 +214,8 @@ fn local_engines_keep_their_endpoint_and_credentials_across_protocols() {
 
 #[test]
 fn ollama_credentials_follow_only_the_official_https_host() {
-    use deskdive::config::{CredentialsStore, EnvFileStore, ProviderConfig, SecretValue};
-    use deskdive::models::{
+    use rustysky::config::{CredentialsStore, EnvFileStore, ProviderConfig, SecretValue};
+    use rustysky::models::{
         CapabilityRole, Catalog, CredentialRef,
         DisclosureTier::{Cloud, Local},
     };
@@ -262,10 +262,10 @@ fn ollama_credentials_follow_only_the_official_https_host() {
 
 #[test]
 fn ollama_binding_preserves_explicit_env_and_named_credentials() {
-    use deskdive::config::{AppConfig, CredentialsStore, EnvFileStore, SecretSource, SecretValue};
-    use deskdive::models::{BrainPlan, Catalog, CredentialRef, RoutePlan};
+    use rustysky::config::{AppConfig, CredentialsStore, EnvFileStore, SecretSource, SecretValue};
+    use rustysky::models::{BrainPlan, Catalog, CredentialRef, RoutePlan};
 
-    const ACCOUNT: &str = "DESKDIVE_OLLAMA_TEST_ACCOUNT";
+    const ACCOUNT: &str = "RUSTYSKY_OLLAMA_TEST_ACCOUNT";
     let dir = tempfile::tempdir().unwrap();
     let store = EnvFileStore::new(dir.path().join("env"));
     store
@@ -275,7 +275,7 @@ fn ollama_binding_preserves_explicit_env_and_named_credentials() {
     app.routing.brain = "peer".into();
     app.providers.insert(
         "peer".into(),
-        deskdive::config::ProviderConfig {
+        rustysky::config::ProviderConfig {
             kind: "ollama".into(),
             endpoint: Some("https://ollama.com".into()),
             model: Some("fixture".into()),
@@ -298,7 +298,7 @@ fn ollama_binding_preserves_explicit_env_and_named_credentials() {
         ),
     ] {
         app.providers.get_mut("peer").unwrap().api_key_env = variable.map(str::to_owned);
-        let legacy = deskdive::config::legacy::to_routing_config(&app, None).unwrap();
+        let legacy = rustysky::config::legacy::to_routing_config(&app, None).unwrap();
         assert_eq!(
             legacy.profiles["peer"].credential_env(),
             variable.or(Some(ACCOUNT))
@@ -551,17 +551,17 @@ api_key_env = "NOT_PROVIDED"
 // process-wide mutations or a dependency on the developer's credentials.
 #[tokio::test]
 async fn file_loading_redaction_and_process_precedence() {
-    const CHILD: &str = "DESKDIVE_ROUTING_TEST_CHILD";
+    const CHILD: &str = "RUSTYSKY_ROUTING_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let home = tempfile::tempdir().unwrap();
-        let directory = home.path().join(".config/deskdive");
+        let directory = home.path().join(".config/rustysky");
         std::fs::create_dir_all(&directory).unwrap();
         let env_file = directory.join("env");
-        let store = deskdive::config::EnvFileStore::new(&env_file);
-        deskdive::config::CredentialsStore::store(
+        let store = rustysky::config::EnvFileStore::new(&env_file);
+        rustysky::config::CredentialsStore::store(
             &store,
             "FILE_KEY",
-            &deskdive::config::SecretValue::new("seed"),
+            &rustysky::config::SecretValue::new("seed"),
         )
         .unwrap();
         std::fs::write(
@@ -736,7 +736,7 @@ async fn aggregate_http_streams_non_tool_events_and_emergencies_before_close() {
         );
     }
     // Keep the response open with no turn marker after either control.
-    use deskdive::control::{Action, Update};
+    use rustysky::control::{Action, Update};
     for emergency in [
         Update::Ready(Action::Stop),
         Update::Cancelled("abort".into()),
@@ -754,7 +754,7 @@ async fn aggregate_http_streams_non_tool_events_and_emergencies_before_close() {
     }
 }
 
-fn grounded_gateway(endpoint: &str) -> Arc<dyn deskdive::models::Brain> {
+fn grounded_gateway(endpoint: &str) -> Arc<dyn rustysky::models::Brain> {
     let source = gateway_config(endpoint, "CARGO_PKG_NAME")
         .replace("motor = \"gateway\"", "motor = \"vision\"");
     let routes = RoutingConfig::from_toml_str(&format!("{source}\n[profiles.vision]\nadapter='openai-grounding'\nmodel='fixture'\nendpoint='http://127.0.0.1:1'")).unwrap();
@@ -797,13 +797,13 @@ async fn aggregate_grounded_batches_validate_every_call_before_the_first_event()
         let reply = format!("{batch}\n{boundary}");
         let mut events = brain.open(ctx(), stream::iter([BrainInput::Text("go".into())]).boxed());
         let server = async {
-            serve(&listener, "brain", "deskdive", &reply).await;
-            let skipped = serve(&listener, "brain", "deskdive", "").await;
+            serve(&listener, "brain", "rustysky", &reply).await;
+            let skipped = serve(&listener, "brain", "rustysky", "").await;
             assert_eq!(skipped["type"], "tool_result");
             assert_eq!(skipped["command_id"], "tool-1");
             assert_eq!(skipped["result"]["status"], "skipped");
             let corrected = update(3, json!({"move":{"target":{"query":"OK"}}}));
-            let failed = serve(&listener, "brain", "deskdive", &corrected.to_string()).await;
+            let failed = serve(&listener, "brain", "rustysky", &corrected.to_string()).await;
             assert_eq!(failed["command_id"], "tool-2");
             assert_eq!(failed["result"]["code"], "TARGET_MODE_MISMATCH");
             assert!(
@@ -841,7 +841,7 @@ async fn aggregate_grounded_batches_validate_every_call_before_the_first_event()
         let mut events = brain.open(ctx(), stream::iter([BrainInput::Text("go".into())]).boxed());
         let (event, _) = tokio::join!(
             events.try_next(),
-            serve(&listener, "brain", "deskdive", &reply)
+            serve(&listener, "brain", "rustysky", &reply)
         );
         assert!(
             matches!(event, Err(ModelError::Protocol(_))),
@@ -857,7 +857,7 @@ async fn aggregate_grounded_batches_validate_every_call_before_the_first_event()
     let events = brain.open(ctx(), stream::iter([BrainInput::Text("go".into())]).boxed());
     let (batch, _) = tokio::join!(
         events.try_collect::<Vec<_>>(),
-        serve(&listener, "brain", "deskdive", &reply)
+        serve(&listener, "brain", "rustysky", &reply)
     );
     let ids: Vec<_> = batch
         .unwrap()
@@ -872,7 +872,7 @@ async fn aggregate_grounded_batches_validate_every_call_before_the_first_event()
 
 #[tokio::test]
 async fn aggregate_http_rejection_keeps_trailing_controls_and_discards_ordinary_records() {
-    use deskdive::control::{Action, Update};
+    use rustysky::control::{Action, Update};
     use serde_json::json;
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -904,8 +904,8 @@ async fn aggregate_http_rejection_keeps_trailing_controls_and_discards_ordinary_
         };
         let reply = format!("[{bad}]\n{tail}\n{{\"type\":\"interrupted\"}}");
         let server = async {
-            serve(&listener, "brain", "deskdive", &reply).await;
-            let feedback = serve(&listener, "brain", "deskdive", r#"{"type":"end"}"#).await;
+            serve(&listener, "brain", "rustysky", &reply).await;
+            let feedback = serve(&listener, "brain", "rustysky", r#"{"type":"end"}"#).await;
             assert_eq!(feedback["result"]["code"], "TARGET_MODE_MISMATCH");
         };
         let input = stream::iter([BrainInput::Text("go".into())]).boxed();
@@ -984,7 +984,7 @@ async fn aggregate_websocket_suppresses_only_the_rejected_turns_trailing_finish(
 
 #[tokio::test]
 async fn aggregate_live_target_mismatch_stops_after_two_corrections() {
-    use deskdive::control::{Action, Update};
+    use rustysky::control::{Action, Update};
     use serde_json::json;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("ws://{}/v1", listener.local_addr().unwrap());
@@ -1086,7 +1086,7 @@ async fn aggregate_websocket_stages_the_entire_frame_including_scene_limits() {
 
 #[tokio::test]
 async fn websocket_gateway_handles_duplex_brain_input_and_fences_stale_updates() {
-    use deskdive::config::{AppConfig, EnvFileStore};
+    use rustysky::config::{AppConfig, EnvFileStore};
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let app = AppConfig::from_toml_str(&format!(
         r#"
@@ -1103,13 +1103,13 @@ async fn websocket_gateway_handles_duplex_brain_input_and_fences_stale_updates()
     ))
     .unwrap();
     let bundle =
-        deskdive::models::routing::build_models_for_app(&app, &EnvFileStore::new("unused"))
+        rustysky::models::routing::build_models_for_app(&app, &EnvFileStore::new("unused"))
             .unwrap();
     let server = tokio::spawn(async move {
         let socket = listener.accept().await.unwrap().0;
         let mut ws = accept_hdr_async(socket, |request: &Request, response: Response| {
             assert_eq!(request.uri().path(), "/v1/brain");
-            assert_eq!(request.headers()["authorization"], "Bearer deskdive");
+            assert_eq!(request.headers()["authorization"], "Bearer rustysky");
             assert!(!request.headers().contains_key("x-project"));
             Ok(response)
         })
@@ -1171,42 +1171,42 @@ async fn cancellation_preempts_buffered_audio_and_expired_deadlines_prevent_io()
 
 #[tokio::test]
 async fn routed_http_brains_send_the_selected_metadata_and_bounded_jpeg() {
-    use deskdive::config::{AppConfig, EnvFileStore};
+    use rustysky::config::{AppConfig, EnvFileStore};
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let chat = r#"{"choices":[{"message":{"content":"ok"}}]}"#;
     for (kind, path, auth, image, reply) in [
         (
             "gemini-http",
             "models/fixture:generateContent",
-            "x-goog-api-key: deskdive",
+            "x-goog-api-key: rustysky",
             "/contents/0/parts/1/inlineData/data",
             r#"{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}"#,
         ),
         (
             "anthropic",
             "messages",
-            "x-api-key: deskdive",
+            "x-api-key: rustysky",
             "/messages/0/content/1/source/data",
             "{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n{\"type\":\"message_stop\"}",
         ),
         (
             "ollama",
             "api/chat",
-            "authorization: Bearer deskdive",
+            "authorization: Bearer rustysky",
             "/messages/0/images/0",
             r#"{"message":{"content":"ok"},"done":true}"#,
         ),
         (
             "openai-compat",
             "chat/completions",
-            "authorization: Bearer deskdive",
+            "authorization: Bearer rustysky",
             "/messages/0/content/1/image_url/url",
             chat,
         ),
         (
             "deepseek-chat",
             "chat/completions",
-            "authorization: Bearer deskdive",
+            "authorization: Bearer rustysky",
             "/messages/0/content/1/image_url/url",
             chat,
         ),
@@ -1229,7 +1229,7 @@ async fn routed_http_brains_send_the_selected_metadata_and_bounded_jpeg() {
         ))
         .unwrap();
         let bundle =
-            deskdive::models::routing::build_models_for_app(&app, &EnvFileStore::new("unused"))
+            rustysky::models::routing::build_models_for_app(&app, &EnvFileStore::new("unused"))
                 .unwrap();
         let server = async {
             let (socket, header, body) = read_request(&listener, path).await;
@@ -1314,7 +1314,7 @@ async fn reloading_toml_switches_cloud_and_local_adapters_behind_identical_brain
             stream::iter([BrainInput::Text("ping".into())]).boxed(),
         );
         let (_, output) = tokio::join!(
-            serve(&listener, path, "deskdive", response),
+            serve(&listener, path, "rustysky", response),
             request.try_collect::<Vec<_>>(),
         );
         assert_eq!(
@@ -1404,7 +1404,7 @@ async fn gateway_ws_handles_speech_pointer_samples_and_visual_checks() {
                 listener.accept().await.unwrap().0,
                 move |req: &Request, res: Response| {
                     assert_eq!(req.uri().path(), path);
-                    assert_eq!(req.headers()["authorization"], "Bearer deskdive");
+                    assert_eq!(req.headers()["authorization"], "Bearer rustysky");
                     Ok(res)
                 },
             )
@@ -1547,13 +1547,13 @@ height = 3
 async fn equivalent_live_routes_share_the_probed_endpoint_and_normalized_model() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let home = tempfile::tempdir().unwrap();
-    let store = deskdive::config::EnvFileStore::new(home.path().join("env"));
+    let store = rustysky::config::EnvFileStore::new(home.path().join("env"));
     let endpoint = format!("ws://{}/proxy/", listener.local_addr().unwrap());
     for (brain, model) in [
         (r#"{ provider = "live", model = "models/voice" }"#, "voice"),
         (r#""live""#, "gemini-4-live"),
     ] {
-        let app = deskdive::config::AppConfig::from_toml_str(&format!(r#"
+        let app = rustysky::config::AppConfig::from_toml_str(&format!(r#"
             version = 1
             [routing]
             speech = {{ provider = "mic", model = "{model}" }}
@@ -1567,7 +1567,7 @@ async fn equivalent_live_routes_share_the_probed_endpoint_and_normalized_model()
             endpoint = "{endpoint}ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
             api_key_env = "CARGO_PKG_NAME"
         "#)).unwrap();
-        let bundle = deskdive::models::routing::build_models_for_app(&app, &store).unwrap();
+        let bundle = rustysky::models::routing::build_models_for_app(&app, &store).unwrap();
         let probe = app.providers["live"].profile().probe_url().unwrap();
         assert_eq!(
             probe.path(),
@@ -1660,36 +1660,36 @@ async fn shared_live_profile_sends_mic_pcm_to_one_duplex_brain() {
 
 #[test]
 fn example_profiles_resolve_offline_without_provider_credentials() {
-    let example = deskdive::config::AppConfig::from_file("deskdive.example.toml").unwrap();
+    let example = rustysky::config::AppConfig::from_file("rustysky.example.toml").unwrap();
     assert_eq!(example.version, Some(1));
     assert_eq!(
         example.routing.brain,
-        deskdive::config::RoleRoute::WithModel {
+        rustysky::config::RoleRoute::WithModel {
             provider: "shared".into(),
             model: "deepseek-chat".into(),
         }
     );
     assert_eq!(
         example.routing.verify,
-        deskdive::config::RoleRoute::WithModel {
+        rustysky::config::RoleRoute::WithModel {
             provider: "shared".into(),
             model: "deepseek-reasoner".into(),
         }
     );
     assert_eq!(
         example.routing.decide,
-        deskdive::config::RoleRoute::Named("local".into())
+        rustysky::config::RoleRoute::Named("local".into())
     );
     assert_eq!(
         example.routing.motor,
-        deskdive::config::RoleRoute::Named("direct".into())
+        rustysky::config::RoleRoute::Named("direct".into())
     );
     assert_eq!(
         example.providers["shared"].credential_name.as_deref(),
         Some("work")
     );
     let projected =
-        RoutingConfig::from_toml_str(&std::fs::read_to_string("deskdive.example.toml").unwrap())
+        RoutingConfig::from_toml_str(&std::fs::read_to_string("rustysky.example.toml").unwrap())
             .unwrap();
     assert!(projected.profiles.contains_key("shared"));
     assert_eq!(
@@ -1735,7 +1735,7 @@ fn example_profiles_resolve_offline_without_provider_credentials() {
         [profiles.router]
         adapter = "aggregate"
         endpoint = "https://router.example.com/v1"
-        api_key_env = "DESKDIVE_ROUTER_KEY"
+        api_key_env = "RUSTYSKY_ROUTER_KEY"
         "#,
     )
     .unwrap();
@@ -1763,7 +1763,7 @@ fn example_profiles_resolve_offline_without_provider_credentials() {
         ("fast", "DEEPSEEK_API_KEY"),
         ("reason", "DEEPSEEK_API_KEY"),
         ("live", "GEMINI_API_KEY"),
-        ("router", "DESKDIVE_ROUTER_KEY"),
+        ("router", "RUSTYSKY_ROUTER_KEY"),
     ] {
         let profile = config.profiles.get_mut(name).unwrap();
         assert_eq!(profile.credential_env(), Some(key));
@@ -1780,7 +1780,7 @@ fn example_profiles_resolve_offline_without_provider_credentials() {
         ("disabled", "disabled", "direct", "os_then_vlx"),
         ("router", "router", "router", "router"),
     ] {
-        config.routing = deskdive::models::Routes {
+        config.routing = rustysky::models::Routes {
             speech: speech.into(),
             brain: brain.into(),
             motor: motor.into(),
@@ -1827,7 +1827,7 @@ async fn target_guidance_follows_the_selected_motor() {
         ("standalone", "only with a grounding model"),
     ] {
         let brain = if motor == "standalone" {
-            deskdive::models::brain::build(&config.profiles["chat"], None).unwrap()
+            rustysky::models::brain::build(&config.profiles["chat"], None).unwrap()
         } else {
             config.routing.motor = motor.into();
             build_models(&config).unwrap().brain
@@ -1868,8 +1868,8 @@ async fn app_config_vision_tool_guards_and_no_midstream_text_replay() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
     let temp = tempfile::tempdir().unwrap();
-    let store = deskdive::config::EnvFileStore::new(temp.path().join("env"));
-    let app = deskdive::config::AppConfig::from_toml_str(&format!(
+    let store = rustysky::config::EnvFileStore::new(temp.path().join("env"));
+    let app = rustysky::config::AppConfig::from_toml_str(&format!(
         r#"
         version = 1
         [routing]
@@ -1891,7 +1891,7 @@ async fn app_config_vision_tool_guards_and_no_midstream_text_replay() {
     "#
     ))
     .unwrap();
-    let brain = deskdive::models::routing::build_models_for_app(&app, &store)
+    let brain = rustysky::models::routing::build_models_for_app(&app, &store)
         .unwrap()
         .brain;
 
@@ -2025,7 +2025,7 @@ async fn app_config_vision_tool_guards_and_no_midstream_text_replay() {
 
 #[tokio::test]
 async fn app_memory_does_not_override_a_disabled_default_session() {
-    use deskdive::{
+    use rustysky::{
         config::{AppConfig, EnvFileStore, EpochSnapshot, MemoryRevision, MemorySnapshot},
         models::{
             ConnectionId,
@@ -2085,7 +2085,7 @@ async fn app_memory_does_not_override_a_disabled_default_session() {
 #[tokio::test]
 async fn app_routes_qwen_with_cached_profile_and_guide_policy() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let app = deskdive::config::AppConfig::from_toml_str(&format!(
+    let app = rustysky::config::AppConfig::from_toml_str(&format!(
         r#"
         version=1
         [routing]
@@ -2110,8 +2110,8 @@ async fn app_routes_qwen_with_cached_profile_and_guide_policy() {
     let profile = app.providers["omni"].profile();
     assert_eq!(profile.cache.as_ref().unwrap().id_slot, Some(7));
     let home = tempfile::tempdir().unwrap();
-    let store = deskdive::config::EnvFileStore::new(home.path().join("env"));
-    let bundle = deskdive::models::routing::build_models_for_app(&app, &store).unwrap();
+    let store = rustysky::config::EnvFileStore::new(home.path().join("env"));
+    let bundle = rustysky::models::routing::build_models_for_app(&app, &store).unwrap();
     let caps = bundle.capabilities;
     assert!(caps.brain_audio_input && caps.brain_audio_output && caps.brain_video);
     let mut qwen_ctx = ctx();
@@ -2121,7 +2121,7 @@ async fn app_routes_qwen_with_cached_profile_and_guide_policy() {
         let mut socket = accept_hdr_async(
             listener.accept().await.unwrap().0,
             |req: &Request, res: Response| {
-                assert_eq!(req.headers()["authorization"], "Bearer deskdive");
+                assert_eq!(req.headers()["authorization"], "Bearer rustysky");
                 assert!(!req.headers().contains_key("x-project"));
                 Ok(res)
             },
@@ -2150,10 +2150,10 @@ async fn app_routes_qwen_with_cached_profile_and_guide_policy() {
 
 #[test]
 fn qwen_probe_uses_the_selected_regional_workspace_and_model() {
-    let provider = deskdive::config::ProviderConfig {
+    let provider = rustysky::config::ProviderConfig {
         kind: "qwen-omni-realtime".into(),
         model: Some("qwen3.8-omni-flash-realtime".into()),
-        region: Some(deskdive::config::QwenRegion::Singapore),
+        region: Some(rustysky::config::QwenRegion::Singapore),
         workspace_id: Some("ws-42".into()),
         ..Default::default()
     };
@@ -2192,7 +2192,7 @@ async fn doctor_auth_attempts_each_realtime_route_once_and_never_prints_credenti
             ),
         )
         .unwrap();
-        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_deskdive"));
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_rustysky"));
         command
             .env_clear()
             .env("HOME", home.path())
@@ -2283,8 +2283,8 @@ async fn doctor_auth_attempts_each_realtime_route_once_and_never_prints_credenti
 async fn qwen_auth_requires_session_updated_even_after_session_created() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let home = tempfile::tempdir().unwrap();
-    let store = deskdive::config::EnvFileStore::new(home.path().join("env"));
-    let provider = deskdive::config::ProviderConfig {
+    let store = rustysky::config::EnvFileStore::new(home.path().join("env"));
+    let provider = rustysky::config::ProviderConfig {
         kind: "qwen-omni-realtime".into(),
         endpoint: Some(format!("ws://{}", listener.local_addr().unwrap())),
         api_key_env: Some("CARGO_PKG_NAME".into()),
@@ -2301,14 +2301,14 @@ async fn qwen_auth_requires_session_updated_even_after_session_created() {
     };
     let ((), authenticated) = tokio::join!(
         serve,
-        deskdive::models::routing::authenticate_realtime(&provider, &store)
+        rustysky::models::routing::authenticate_realtime(&provider, &store)
     );
     assert!(!authenticated);
 }
 
 #[tokio::test]
 async fn aggregate_usage_stops_a_paid_http_correction_at_the_ceiling() {
-    use deskdive::models::BudgetGuard;
+    use rustysky::models::BudgetGuard;
     use serde_json::json;
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2324,7 +2324,7 @@ async fn aggregate_usage_stops_a_paid_http_correction_at_the_ceiling() {
     );
     bad["usage"] = json!({"input_tokens":10});
     let server = async {
-        serve(&listener, "brain", "deskdive", &bad.to_string()).await;
+        serve(&listener, "brain", "rustysky", &bad.to_string()).await;
         listener.accept().await.unwrap()
     };
     tokio::select! {
@@ -2336,7 +2336,7 @@ async fn aggregate_usage_stops_a_paid_http_correction_at_the_ceiling() {
 
 #[tokio::test]
 async fn local_decider_distinguishes_instructions_and_requires_the_configured_wake_word() {
-    use deskdive::models::{AddressabilityVerdict::*, Decider, LocalDecider};
+    use rustysky::models::{AddressabilityVerdict::*, Decider, LocalDecider};
     let local = LocalDecider::default();
     for (phrase, expected) in [
         ("Please open Settings", Command),
@@ -2367,7 +2367,7 @@ async fn local_decider_distinguishes_instructions_and_requires_the_configured_wa
 
 #[tokio::test]
 async fn local_decider_requires_clear_visual_and_label_evidence_and_reviews_risk() {
-    use deskdive::{
+    use rustysky::{
         control::Update,
         models::{
             Decider, LocalDecider, RerankInput, RerankVerdict, RiskEscalation, RiskInput,
@@ -2421,7 +2421,7 @@ async fn local_decider_requires_clear_visual_and_label_evidence_and_reviews_risk
 
 #[tokio::test]
 async fn app_decider_composes_local_with_keyless_sglang_and_legacy_stays_inert() {
-    use deskdive::{
+    use rustysky::{
         config::{AppConfig, EnvFileStore},
         models::{AddressabilityVerdict::*, routing::build_models_for_app},
     };
@@ -2495,7 +2495,7 @@ verify="short"
 
 #[tokio::test]
 async fn decider_ranks_specific_labels_and_reviews_missing_visual_targets_and_batches() {
-    use deskdive::{
+    use rustysky::{
         control::{Action, ActionBlock, ActionBlockStep, Update},
         models::{Decider, LocalDecider, RerankInput, RerankVerdict, RiskEscalation, RiskInput},
     };
@@ -2514,7 +2514,7 @@ async fn decider_ranks_specific_labels_and_reviews_missing_visual_targets_and_ba
     let click = |q: &str| {
         Update::Ready(Action::Click {
             target: Target::Query(q.into()),
-            button: deskdive::desktop::MouseButton::Left,
+            button: rustysky::desktop::MouseButton::Left,
             count: 1,
         })
     };
@@ -2566,9 +2566,9 @@ model="local"
 
 fn metered_routes(
     endpoint: &str,
-    meter: deskdive::models::SessionMeter,
-) -> deskdive::models::ModelBundle {
-    use deskdive::{
+    meter: rustysky::models::SessionMeter,
+) -> rustysky::models::ModelBundle {
+    use rustysky::{
         config::{AppConfig, EnvFileStore},
         models::{Catalog, RoutePlan},
     };
@@ -2607,7 +2607,7 @@ async fn speech_sends_public_headers_and_language_on_both_multipart_attempts() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let bundle = metered_routes(
         &format!("http://{}/v1", listener.local_addr().unwrap()),
-        deskdive::models::SessionMeter::new(None),
+        rustysky::models::SessionMeter::new(None),
     );
     let server = async {
         for streaming in [true, false] {
@@ -2643,7 +2643,7 @@ async fn speech_sends_public_headers_and_language_on_both_multipart_attempts() {
 
 #[tokio::test]
 async fn matching_decide_and_verify_reuse_one_connection_with_distinct_usage_roles() {
-    use deskdive::models::{AddressabilityVerdict, CapabilityRole, SessionMeter};
+    use rustysky::models::{AddressabilityVerdict, CapabilityRole, SessionMeter};
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let meter = SessionMeter::new(None)
@@ -2709,7 +2709,7 @@ async fn matching_decide_and_verify_reuse_one_connection_with_distinct_usage_rol
 
 #[tokio::test]
 async fn owner_honors_brain_provider_timeout_beyond_the_global_deadline() {
-    use deskdive::{
+    use rustysky::{
         config::{AppConfig, EnvFileStore},
         control::{CommandOrigin, CommandOutcome, start_control},
         desktop::FakeDesktop,
@@ -2762,7 +2762,7 @@ async fn owner_honors_brain_provider_timeout_beyond_the_global_deadline() {
 
 #[test]
 fn wake_enabled_eot_accepts_only_loopback_hosts() {
-    use deskdive::config::AppConfig;
+    use rustysky::config::AppConfig;
     let parse = |host: &str, wake: bool| {
         AppConfig::from_toml_str(&format!(
             r#"
@@ -2788,12 +2788,12 @@ fn wake_enabled_eot_accepts_only_loopback_hosts() {
 
 #[tokio::test]
 async fn every_role_settles_into_the_same_session_before_the_next_attempt() {
-    use deskdive::models::{AddressabilityVerdict, SessionMeter};
+    use rustysky::models::{AddressabilityVerdict, SessionMeter};
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let meter = SessionMeter::new(Some(25));
     let dir = tempfile::tempdir().unwrap();
-    let ledger = Arc::new(deskdive::telemetry::JsonlLedger::new(dir.path().into()).unwrap());
-    meter.set_usage_sink(deskdive::telemetry::usage::auxiliary_usage_sink(
+    let ledger = Arc::new(rustysky::telemetry::JsonlLedger::new(dir.path().into()).unwrap());
+    meter.set_usage_sink(rustysky::telemetry::usage::auxiliary_usage_sink(
         ledger.clone(),
     ));
     let bundle = metered_routes(
@@ -2902,7 +2902,7 @@ async fn every_role_settles_into_the_same_session_before_the_next_attempt() {
 
 #[tokio::test]
 async fn concurrent_paid_attempts_recheck_the_cap_after_the_first_settles() {
-    use deskdive::models::SessionMeter;
+    use rustysky::models::SessionMeter;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let meter = SessionMeter::new(Some(5));
     let bundle = metered_routes(
@@ -2939,7 +2939,7 @@ async fn concurrent_paid_attempts_recheck_the_cap_after_the_first_settles() {
 
 #[tokio::test]
 async fn unpriced_remote_calls_are_refused_before_transport_only_when_capped() {
-    use deskdive::{
+    use rustysky::{
         config::{AppConfig, EnvFileStore},
         models::{Catalog, RoutePlan, SessionMeter},
     };
@@ -2981,7 +2981,7 @@ async fn unpriced_remote_calls_are_refused_before_transport_only_when_capped() {
                 matches!(result, Err(ModelError::Unavailable(message)) if message.contains(expected))
             );
         } else {
-            let deskdive::models::BrainPlan::Remote(route) = plan.brain else {
+            let rustysky::models::BrainPlan::Remote(route) = plan.brain else {
                 unreachable!()
             };
             meter.reserve(&route).unwrap();
@@ -2992,7 +2992,7 @@ async fn unpriced_remote_calls_are_refused_before_transport_only_when_capped() {
 
 #[tokio::test]
 async fn aggregate_rechecks_guide_after_a_mode_switch_even_for_raw_blocks() {
-    use deskdive::{
+    use rustysky::{
         config::{AppConfig, EnvFileStore},
         control::ExecutionMode,
         models::routing::build_models_for_app,
@@ -3055,39 +3055,39 @@ async fn aggregate_rechecks_guide_after_a_mode_switch_even_for_raw_blocks() {
 
 #[test]
 fn fixed_endpoint_defaults_match_catalog_and_pricing() {
-    let catalog = deskdive::models::Catalog::builtin();
-    let ds = deskdive::config::ProviderConfig {
+    let catalog = rustysky::models::Catalog::builtin();
+    let ds = rustysky::config::ProviderConfig {
         kind: "deepseek-chat".into(),
         ..Default::default()
     };
     assert_eq!(catalog.effective_model(&ds), Some("deepseek-chat"));
-    let ds_plain = deskdive::config::ProviderConfig {
+    let ds_plain = rustysky::config::ProviderConfig {
         kind: "deepseek".into(),
         ..Default::default()
     };
     assert_eq!(catalog.effective_model(&ds_plain), Some("deepseek-chat"));
-    let gemini = deskdive::config::ProviderConfig {
+    let gemini = rustysky::config::ProviderConfig {
         kind: "gemini-live".into(),
         ..Default::default()
     };
     assert_eq!(catalog.effective_model(&gemini), Some("gemini-4-live"));
-    let qwen = deskdive::config::ProviderConfig {
+    let qwen = rustysky::config::ProviderConfig {
         kind: "qwen-omni-realtime".into(),
         workspace_id: Some("ws-1".into()),
         ..Default::default()
     };
     let qwen_model = catalog.effective_model(&qwen).unwrap();
     assert_eq!(qwen_model, "qwen3.8-omni-flash-realtime");
-    let usage = deskdive::models::brain::Usage {
+    let usage = rustysky::models::brain::Usage {
         input_tokens: 1000,
         output_tokens: 500,
         ..Default::default()
     };
     assert!(
-        deskdive::telemetry::quote_micro_usd("qwen-omni-realtime", qwen_model, &usage).is_some()
+        rustysky::telemetry::quote_micro_usd("qwen-omni-realtime", qwen_model, &usage).is_some()
     );
-    assert!(deskdive::telemetry::quote_micro_usd("deepseek", "deepseek-chat", &usage).is_some());
-    let profile = deskdive::models::ProfileConfig {
+    assert!(rustysky::telemetry::quote_micro_usd("deepseek", "deepseek-chat", &usage).is_some());
+    let profile = rustysky::models::ProfileConfig {
         adapter: "qwen-omni-realtime".into(),
         model: None,
         endpoint: Some("wss://example.invalid".into()),
@@ -3099,8 +3099,8 @@ fn fixed_endpoint_defaults_match_catalog_and_pricing() {
         vision_max_edge: None,
     };
     assert!(
-        deskdive::models::routing::build_models(&deskdive::models::RoutingConfig {
-            routing: deskdive::models::Routes {
+        rustysky::models::routing::build_models(&rustysky::models::RoutingConfig {
+            routing: rustysky::models::Routes {
                 speech: "passthrough".into(),
                 brain: "qwen".into(),
                 motor: "direct".into(),
@@ -3111,19 +3111,19 @@ fn fixed_endpoint_defaults_match_catalog_and_pricing() {
         })
         .is_ok()
     );
-    let qwen_ws = deskdive::models::routing::build_models_for_app(
-        &deskdive::config::AppConfig::from_toml_str(
+    let qwen_ws = rustysky::models::routing::build_models_for_app(
+        &rustysky::config::AppConfig::from_toml_str(
             "version=1\n[routing]\nspeech='passthrough'\nbrain='qwen'\n[providers.qwen]\nkind='qwen-omni-realtime'\nendpoint='wss://example.invalid'\napi_key_env='CARGO_PKG_NAME'\n",
         )
         .unwrap(),
-        &deskdive::config::EnvFileStore::new(tempfile::tempdir().unwrap().path().join("env")),
+        &rustysky::config::EnvFileStore::new(tempfile::tempdir().unwrap().path().join("env")),
     );
     assert!(qwen_ws.is_ok(), "{:?}", qwen_ws.err());
 }
 
 #[test]
 fn auxiliary_ledger_keeps_unknown_prices_distinct_from_free_routes() {
-    use deskdive::{
+    use rustysky::{
         config::ProviderConfig,
         models::{CapabilityRole, Catalog, SessionMeter, brain::Usage},
         telemetry::{JsonlLedger, usage::auxiliary_usage_sink},
@@ -3169,7 +3169,7 @@ fn auxiliary_ledger_keeps_unknown_prices_distinct_from_free_routes() {
 
 #[tokio::test]
 async fn paid_speech_waits_for_commit_and_applies_the_resolved_upload_deadline() {
-    use deskdive::{
+    use rustysky::{
         config::{AppConfig, EnvFileStore},
         models::{Catalog, RoutePlan, speech},
     };
@@ -3243,7 +3243,7 @@ async fn paid_speech_waits_for_commit_and_applies_the_resolved_upload_deadline()
 
 #[tokio::test]
 async fn shared_gateway_settles_the_role_of_each_operation() {
-    use deskdive::{
+    use rustysky::{
         config::{AppConfig, EnvFileStore},
         models::{BrainPlan, CapabilityRole, Catalog, MotorPlan, RoutePlan, SessionMeter},
     };
@@ -3305,7 +3305,7 @@ async fn shared_gateway_settles_the_role_of_each_operation() {
         ] {
             let (socket, header, body) = read_request(&listener, role).await;
             assert_project(&header, if role == "brain" { "brain" } else { "shared" });
-            assert!(header.contains("authorization: Bearer deskdive\r\n"));
+            assert!(header.contains("authorization: Bearer rustysky\r\n"));
             let body: Value = serde_json::from_slice(&body).unwrap();
             let input = &body["input"];
             match role {

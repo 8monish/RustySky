@@ -4,7 +4,7 @@ pub mod support;
 use std::sync::Arc;
 use support::{Harness, envelope};
 
-use deskdive::{
+use rustysky::{
     config::{AppConfig, ProviderConfig, RoleRoute, SecretValue},
     control::{Action, ActionBlock, ActionBlockStep, ControlValidation, Update},
     daemon::IpcRequest,
@@ -17,7 +17,7 @@ use futures::channel::mpsc::UnboundedSender;
 use serde_json::json;
 
 #[cfg(all(target_os = "linux", feature = "wayland"))]
-use deskdive::desktop;
+use rustysky::desktop;
 #[cfg(all(target_os = "linux", feature = "wayland"))]
 #[path = "../src/desktop/wayland/physical.rs"]
 mod physical;
@@ -25,7 +25,7 @@ mod physical;
 #[cfg(all(target_os = "linux", feature = "wayland"))]
 #[tokio::test]
 async fn unavailable_evdev_stream_never_attests_input() {
-    use deskdive::desktop::{DesktopError, InterventionSource};
+    use rustysky::desktop::{DesktopError, InterventionSource};
     use futures::StreamExt;
     assert_eq!(
         serde_json::to_value(InterventionSource::Evdev).unwrap(),
@@ -46,7 +46,7 @@ fn shared_providers_keep_secrets_out_of_toml_and_debug() {
         version = 1
         [providers.shared]
         kind = "openai"
-        api_key_env = "DESKDIVE_KEY"
+        api_key_env = "RUSTYSKY_KEY"
         [routing]
         brain = "shared"
         verify = { provider = "shared", model = "small" }
@@ -68,7 +68,7 @@ fn shared_providers_keep_secrets_out_of_toml_and_debug() {
 
 #[test]
 fn old_control_status_and_typed_pause_codes_round_trip() {
-    use deskdive::control::{ControlStatus, PauseCause, ReviewRejection};
+    use rustysky::control::{ControlStatus, PauseCause, ReviewRejection};
     let old = json!({
         "state":"ready","session_id":"test","generation_id":1,"scene_revision":0,
         "observation_id":null,"next_seq":1,"review_id":null
@@ -104,7 +104,7 @@ fn old_control_status_and_typed_pause_codes_round_trip() {
 
 #[tokio::test]
 async fn unknown_focus_needs_explicit_confirmation_and_never_supplies_evidence() {
-    use deskdive::{
+    use rustysky::{
         control::{ControlConfig, UnknownTextFocus},
         desktop::{DesktopBackend, TextEntryEvidence},
     };
@@ -145,7 +145,7 @@ fn screenshots_are_optional_and_round_trip_as_v1_settings() {
 
 #[tokio::test]
 async fn read_only_updates_survive_capture_only_but_input_and_still_export_do_not() {
-    use deskdive::control::{ControlError, ResultMsg};
+    use rustysky::control::{ControlError, ResultMsg};
     let io = Arc::new(Harness::default());
     io.capture_only
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -249,7 +249,7 @@ fn block_and_annotation_sizes_are_bounded() {
 
 #[test]
 fn v2_keeps_the_old_submission_closed_and_negotiates_options_separately() {
-    use deskdive::{
+    use rustysky::{
         daemon::{IPC_PROTOCOL_VERSION, IpcResponse},
         host::{PostAction, SubmitOptions},
     };
@@ -295,8 +295,8 @@ fn v2_keeps_the_old_submission_closed_and_negotiates_options_separately() {
 
 #[tokio::test]
 async fn unsupported_submit_options_are_rejected_before_dispatch() {
-    use deskdive::host::{Host, HostError, PostAction, SubmissionOutcome, SubmitOptions};
-    use deskdive::{
+    use rustysky::host::{Host, HostError, PostAction, SubmissionOutcome, SubmitOptions};
+    use rustysky::{
         daemon::{DaemonServer, IpcResponse},
         telemetry::JsonlLedger,
     };
@@ -362,7 +362,7 @@ async fn unsupported_submit_options_are_rejected_before_dispatch() {
 
 #[test]
 fn current_status_accepts_supported_locales_and_defaults_unknown_tags_to_english() {
-    use deskdive::{daemon::RuntimeSettings, i18n::Locale};
+    use rustysky::{daemon::RuntimeSettings, i18n::Locale};
     for &locale in &Locale::ALL {
         let settings: RuntimeSettings =
             serde_json::from_value(json!({"locale":locale.tag()})).unwrap();
@@ -408,7 +408,7 @@ fn history_rejects_extra_payload_fields() {
 #[test]
 fn legacy_config_and_plain_run_leave_optional_capabilities_off() {
     use clap::Parser;
-    use deskdive::{
+    use rustysky::{
         cli::{Cli, Command},
         control::UnknownTextFocus,
         host::{PostAction, SubmitOptions},
@@ -437,14 +437,14 @@ fn legacy_config_and_plain_run_leave_optional_capabilities_off() {
             return_observation: false
         }
     );
-    let cli = Cli::try_parse_from(["deskdive", "run"]).unwrap();
+    let cli = Cli::try_parse_from(["rustysky", "run"]).unwrap();
     assert!(matches!(cli.command, Some(Command::Run { dev: false, .. })));
 }
 
 #[test]
 fn v1_settings_default_safely_and_round_trip_named_routes() {
-    use deskdive::config::{QwenRegion, UplinkKind};
-    use deskdive::control::{ActionPacing, ExecutionMode};
+    use rustysky::config::{QwenRegion, UplinkKind};
+    use rustysky::control::{ActionPacing, ExecutionMode};
 
     let base = AppConfig::from_toml_str("version = 1\n[routing]\n").unwrap();
     assert_eq!(base.control.execution_mode, ExecutionMode::Standard);
@@ -488,7 +488,7 @@ fn v1_settings_default_safely_and_round_trip_named_routes() {
         execution_mode = "dry_run"
         pacing = "calm"
         wake_enabled = true
-        wake_words = ["DeskDive"]
+        wake_words = ["RustySky"]
         early_asr_ms = 200
         min_silence_ms = 550
         min_speech_ms = 120
@@ -520,11 +520,11 @@ fn v1_settings_default_safely_and_round_trip_named_routes() {
     assert!(config.ui.motion_trail && config.ui.onboarding_completed);
     assert_eq!(config.uplinks["editor"].kind, UplinkKind::Acp);
     assert!(!config.uplinks["editor"].enabled);
-    let runtime = deskdive::control::ControlConfig::from(&config.control);
+    let runtime = rustysky::control::ControlConfig::from(&config.control);
     assert_eq!(runtime.execution_mode, ExecutionMode::DryRun);
     assert_eq!(runtime.pacing, ActionPacing::Calm);
     assert!(runtime.wake_enabled);
-    assert_eq!(runtime.wake_words, ["DeskDive"]);
+    assert_eq!(runtime.wake_words, ["RustySky"]);
     assert_eq!(
         (
             runtime.early_asr_ms,
@@ -543,7 +543,7 @@ fn v1_settings_default_safely_and_round_trip_named_routes() {
     assert_eq!(profile.cache.as_ref().unwrap().id_slot, Some(7));
     assert_eq!(profile.cache, resolved.profile().cache);
     assert_eq!(
-        deskdive::config::legacy::normalize_v03(&projected)
+        rustysky::config::legacy::normalize_v03(&projected)
             .unwrap()
             .providers["omni"]
             .cache,
@@ -632,7 +632,7 @@ fn a_qwen_workspace_or_explicit_endpoint_is_required_for_38() {
 
 #[test]
 fn stricter_modes_never_relax_the_current_floor() {
-    use deskdive::control::ExecutionMode::*;
+    use rustysky::control::ExecutionMode::*;
     let modes = [Standard, StepConfirm, DryRun, Guide];
     for (i, current) in modes.into_iter().enumerate() {
         for (j, proposed) in modes.into_iter().enumerate() {
@@ -644,8 +644,8 @@ fn stricter_modes_never_relax_the_current_floor() {
 
 #[test]
 fn memory_is_profile_scoped_and_pinned_constraints_require_explicit_replacement() {
-    use deskdive::config::{MemoryRevision, MemorySnapshot, MemoryStore};
-    use deskdive::models::brain::history::{
+    use rustysky::config::{MemoryRevision, MemorySnapshot, MemoryStore};
+    use rustysky::models::brain::history::{
         AnchorKind, EpochRotationReason, PinnedAnchors, SessionMemory,
     };
 
@@ -693,8 +693,8 @@ fn memory_is_profile_scoped_and_pinned_constraints_require_explicit_replacement(
 
 #[test]
 fn realtime_calls_playback_and_recognition_cannot_alias_across_boundaries() {
-    use deskdive::models::brain::history::EpochId;
-    use deskdive::models::{
+    use rustysky::models::brain::history::EpochId;
+    use rustysky::models::{
         CallKey, ConnectionId, OutputId, PlaybackKey, PlaybackPrecision, SpeechRevision,
         TurnAuthority, UtteranceId,
     };
@@ -735,7 +735,7 @@ fn realtime_calls_playback_and_recognition_cannot_alias_across_boundaries() {
 
 #[test]
 fn cached_tokens_are_a_subset_and_unknown_pricing_stays_unknown() {
-    use deskdive::models::brain::Usage;
+    use rustysky::models::brain::Usage;
     let usage = Usage {
         input_tokens: 100,
         text_input_tokens: 60,
@@ -758,12 +758,12 @@ fn cached_tokens_are_a_subset_and_unknown_pricing_stays_unknown() {
         serde_json::to_value(usage).unwrap()["audio_output_tokens"],
         2
     );
-    assert_eq!(deskdive::telemetry::UsageRecord::default().micro_usd, None);
+    assert_eq!(rustysky::telemetry::UsageRecord::default().micro_usd, None);
 }
 
 #[test]
 fn review_admission_keeps_only_a_numeric_id() {
-    use deskdive::control::AdmissionDecision;
+    use rustysky::control::AdmissionDecision;
     let decision = AdmissionDecision::Review {
         review_id: u64::MAX,
     };
@@ -777,7 +777,7 @@ fn review_admission_keeps_only_a_numeric_id() {
 
 #[test]
 fn a_plan_exposes_only_the_pinned_physical_preview() {
-    use deskdive::{
+    use rustysky::{
         control::{AdmissionDecision, ResolvedAction, ResolvedStep, ResultMsg},
         desktop::{Receipt, Rect},
         overlay::{ConfirmPreview, HudTarget},
@@ -857,7 +857,7 @@ fn a_plan_exposes_only_the_pinned_physical_preview() {
 
 #[test]
 fn only_committed_local_origins_are_eligible_to_remember() {
-    use deskdive::control::{CommandOrigin, CommandOutcome};
+    use rustysky::control::{CommandOrigin, CommandOutcome};
     for remote in [
         CommandOrigin::Model,
         CommandOrigin::Mcp,
@@ -881,7 +881,7 @@ fn only_committed_local_origins_are_eligible_to_remember() {
 
 #[test]
 fn agent_permissions_are_scoped_to_the_offered_job_and_options() {
-    use deskdive::{
+    use rustysky::{
         daemon::{
             AgentPermissionDecision as Decision, AgentPermissionRequest, InstanceMetadata, JobRef,
             PromptReceipt, UplinkAdaptor, UplinkCapabilities,
@@ -941,7 +941,7 @@ fn agent_permissions_are_scoped_to_the_offered_job_and_options() {
     let meta = InstanceMetadata {
         pid: 42,
         nonce: uuid::Uuid::new_v4(),
-        protocol_version: deskdive::host::IPC_PROTOCOL_VERSION,
+        protocol_version: rustysky::host::IPC_PROTOCOL_VERSION,
     };
     assert_eq!(serde_json::to_value(&meta).unwrap()["protocol_version"], 2);
     assert_eq!(
@@ -958,7 +958,7 @@ fn agent_permissions_are_scoped_to_the_offered_job_and_options() {
 
 #[test]
 fn replay_is_versioned_normalized_geometry_with_a_closed_schema() {
-    use deskdive::telemetry::HistoryStep;
+    use rustysky::telemetry::HistoryStep;
     let step = json!({
         "version": 1, "action": "drag", "display_ref": 2, "offset_ms": 42,
         "descriptor": {"vector": {"from":[0.0, 0.2], "to":[1.0, 0.75]}},
@@ -1005,7 +1005,7 @@ fn replay_is_versioned_normalized_geometry_with_a_closed_schema() {
 
 #[test]
 fn the_panel_can_request_a_card_but_cannot_answer_it() {
-    use deskdive::{
+    use rustysky::{
         config::{HudStyle, SkinId},
         desktop::Rect,
         overlay::{
@@ -1088,7 +1088,7 @@ fn the_panel_can_request_a_card_but_cannot_answer_it() {
 
 #[tokio::test]
 async fn the_console_orders_all_four_tabs_and_self_check_requires_no_key() {
-    use deskdive::{
+    use rustysky::{
         i18n::{I18nCatalog, Locale, MsgKey},
         tui::Tab::{self, *},
     };
@@ -1106,9 +1106,9 @@ async fn the_console_orders_all_four_tabs_and_self_check_requires_no_key() {
             assert_eq!(tab.title(catalog, true), catalog.text(compact));
         }
     }
-    let desktop = deskdive::desktop::FakeDesktop::new();
-    let overlay = deskdive::overlay::NoopOverlay::new();
-    let check = deskdive::diagnostics::hud_self_check(&desktop, &overlay)
+    let desktop = rustysky::desktop::FakeDesktop::new();
+    let overlay = rustysky::overlay::NoopOverlay::new();
+    let check = rustysky::diagnostics::hud_self_check(&desktop, &overlay)
         .await
         .unwrap();
     assert!(check.captured && check.monitor_healthy);
@@ -1116,7 +1116,7 @@ async fn the_console_orders_all_four_tabs_and_self_check_requires_no_key() {
 
 #[tokio::test]
 async fn runtime_modes_guard_instant_model_and_submitted_actions() {
-    use deskdive::control::{
+    use rustysky::control::{
         CommandOrigin, CommandOutcome, ExecutionMode, ResultMsg, SessionResetOutcome,
         SessionResetReason,
     };
@@ -1177,11 +1177,11 @@ async fn runtime_modes_guard_instant_model_and_submitted_actions() {
 
 #[tokio::test]
 async fn typed_command_waits_for_the_turn_and_reset_retires_only_the_old_session() {
-    use deskdive::control::{
+    use rustysky::control::{
         CommandOrigin, CommandOutcome, ExecutionMode, SessionResetOutcome, SessionResetReason,
         SessionState,
     };
-    use deskdive::models::BrainEvent;
+    use rustysky::models::BrainEvent;
     let io = Arc::new(Harness::default());
     let mut cfg = support::config();
     cfg.execution_mode = ExecutionMode::DryRun;
@@ -1235,10 +1235,10 @@ async fn typed_command_waits_for_the_turn_and_reset_retires_only_the_old_session
 #[test]
 fn doctor_auth_is_explicit_and_does_not_claim_a_successful_probe() {
     let home = tempfile::tempdir().unwrap();
-    let config = home.path().join("deskdive.toml");
+    let config = home.path().join("rustysky.toml");
     std::fs::write(&config, "version = 1\n[routing]\n").unwrap();
     let run = |auth| {
-        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_deskdive"));
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_rustysky"));
         command
             .env_clear()
             .env("HOME", home.path())
@@ -1277,7 +1277,7 @@ async fn wait_for_inputs(io: &Harness, count: usize) {
 }
 
 fn start_epoch(brain: &UnboundedSender<BrainEvent>, connection: u64, prompt: u64) -> PromptEpoch {
-    use deskdive::models::{ConnectionId, brain::history::EpochId};
+    use rustysky::models::{ConnectionId, brain::history::EpochId};
     let epoch = PromptEpoch {
         connection_id: ConnectionId(connection),
         prompt_epoch: EpochId(prompt),
@@ -1296,10 +1296,10 @@ fn start_epoch(brain: &UnboundedSender<BrainEvent>, connection: u64, prompt: u64
 async fn frame_update(
     io: &Harness,
     brain: &UnboundedSender<BrainEvent>,
-    mut envelope: deskdive::control::Envelope,
+    mut envelope: rustysky::control::Envelope,
     update: Update,
-) -> deskdive::control::ResultMsg {
-    use deskdive::models::BrainInput;
+) -> rustysky::control::ResultMsg {
+    use rustysky::models::BrainInput;
     let offset = io.brain_inputs.lock().unwrap().len();
     let id = format!("frame-{offset}");
     envelope.command_id = id.clone();
@@ -1327,7 +1327,7 @@ fn point_move() -> Update {
 
 #[tokio::test]
 async fn frame_capture_does_not_commit_a_model_observation() {
-    use deskdive::{
+    use rustysky::{
         desktop::{CaptureRequest, DesktopBackend},
         frame::{FrameGate, FrameReason},
     };
@@ -1346,7 +1346,7 @@ async fn frame_capture_does_not_commit_a_model_observation() {
 
 #[tokio::test]
 async fn unchanged_frame_only_preserves_the_upload_id_for_its_model_stream() {
-    use deskdive::{control::ResultMsg, frame::FrameDelivery};
+    use rustysky::{control::ResultMsg, frame::FrameDelivery};
     let io = Arc::new(Harness::default());
     let control = io.start().await;
     control.command("write".into()).await.unwrap();
@@ -1382,7 +1382,7 @@ async fn unchanged_frame_only_preserves_the_upload_id_for_its_model_stream() {
     wait_for_inputs(&io, 6).await;
     assert!(matches!(
         &io.brain_inputs.lock().unwrap()[4],
-        deskdive::models::BrainInput::ToolResult {
+        rustysky::models::BrainInput::ToolResult {
             result: ResultMsg::Nack { .. },
             ..
         }
@@ -1415,7 +1415,7 @@ async fn unchanged_frame_only_preserves_the_upload_id_for_its_model_stream() {
 
 #[tokio::test]
 async fn model_coordinates_need_an_explicit_visible_frame_but_queries_can_start_cold() {
-    use deskdive::{control::ResultMsg, frame::FrameDelivery};
+    use rustysky::{control::ResultMsg, frame::FrameDelivery};
     let io = Arc::new(Harness::default());
     let control = io.start().await;
     control.command("inspect".into()).await.unwrap();
@@ -1494,7 +1494,7 @@ async fn model_coordinates_need_an_explicit_visible_frame_but_queries_can_start_
 
 #[tokio::test]
 async fn explicit_bounds_queries_without_an_observation_are_stale() {
-    use deskdive::control::ResultMsg;
+    use rustysky::control::ResultMsg;
     let io = Arc::new(Harness::default());
     let control = io.start().await;
     control.command("inspect".into()).await.unwrap();
@@ -1528,7 +1528,7 @@ async fn explicit_bounds_queries_without_an_observation_are_stale() {
 
 #[tokio::test]
 async fn semantic_click_with_pixel_bounds_requires_a_transmitted_observation() {
-    use deskdive::{control::ResultMsg, frame::FrameDelivery};
+    use rustysky::{control::ResultMsg, frame::FrameDelivery};
     let io = Arc::new(Harness::default());
     let control = io.start().await;
     control.command("inspect".into()).await.unwrap();
@@ -1564,7 +1564,7 @@ async fn semantic_click_with_pixel_bounds_requires_a_transmitted_observation() {
 
 #[tokio::test]
 async fn duplex_barge_in_requires_delivery_of_the_next_capture_on_the_retained_epoch() {
-    use deskdive::{control::ResultMsg, frame::FrameDelivery, models::ModelCapabilities};
+    use rustysky::{control::ResultMsg, frame::FrameDelivery, models::ModelCapabilities};
     let io = Arc::new(Harness {
         capabilities: ModelCapabilities {
             speech_input: true,
@@ -1627,7 +1627,7 @@ async fn duplex_barge_in_requires_delivery_of_the_next_capture_on_the_retained_e
 
 #[tokio::test]
 async fn a_delayed_frame_receipt_cannot_authorize_input_on_a_replacement_connection() {
-    use deskdive::{control::ResultMsg, frame::FrameDelivery};
+    use rustysky::{control::ResultMsg, frame::FrameDelivery};
     let io = Arc::new(Harness::default());
     let control = io.start().await;
     control.command("inspect".into()).await.unwrap();
@@ -1675,7 +1675,7 @@ async fn a_delayed_frame_receipt_cannot_authorize_input_on_a_replacement_connect
 
 #[tokio::test]
 async fn new_epoch_accepts_a_reupload_of_the_last_offered_frame() {
-    use deskdive::{control::ResultMsg, frame::FrameDelivery};
+    use rustysky::{control::ResultMsg, frame::FrameDelivery};
     let io = Arc::new(Harness::default());
     let control = io.start().await;
     control.command("inspect".into()).await.unwrap();
@@ -1700,7 +1700,7 @@ async fn new_epoch_accepts_a_reupload_of_the_last_offered_frame() {
 
 #[tokio::test]
 async fn rotation_grant_requires_the_current_connection_and_epoch() {
-    use deskdive::models::{
+    use rustysky::models::{
         BrainEvent, BrainInput, ConnectionId,
         brain::{
             EpochRotation,
@@ -1727,7 +1727,7 @@ async fn rotation_grant_requires_the_current_connection_and_epoch() {
     brain
         .unbounded_send(BrainEvent::FrameDelivery {
             epoch: current.epoch(),
-            delivery: deskdive::frame::FrameDelivery::Sent(visible),
+            delivery: rustysky::frame::FrameDelivery::Sent(visible),
         })
         .unwrap();
     for request in [
@@ -1757,7 +1757,7 @@ async fn rotation_grant_requires_the_current_connection_and_epoch() {
                 connection_id: ConnectionId(7),
                 ..current.epoch()
             },
-            delivery: deskdive::frame::FrameDelivery::Sent(visible),
+            delivery: rustysky::frame::FrameDelivery::Sent(visible),
         })
         .unwrap();
     brain
@@ -1778,7 +1778,7 @@ async fn rotation_grant_requires_the_current_connection_and_epoch() {
     assert!(matches!(
         &io.brain_inputs.lock().unwrap()[4],
         BrainInput::ToolResult {
-            result: deskdive::control::ResultMsg::Executed { .. },
+            result: rustysky::control::ResultMsg::Executed { .. },
             ..
         }
     ));
@@ -1794,7 +1794,7 @@ async fn rotation_grant_requires_the_current_connection_and_epoch() {
 
 #[tokio::test]
 async fn client_observe_cannot_change_or_supply_the_dialogue_frame() {
-    use deskdive::{
+    use rustysky::{
         control::ResultMsg,
         desktop::CaptureRequest,
         frame::FrameDelivery,
@@ -1855,7 +1855,7 @@ async fn client_observe_cannot_change_or_supply_the_dialogue_frame() {
         io.applied.lock().unwrap().as_slice(),
         &[(
             model.observation_id.unwrap(),
-            deskdive::desktop::Primitive::Text("actual".into())
+            rustysky::desktop::Primitive::Text("actual".into())
         )]
     );
     assert!(!io.brain_inputs.lock().unwrap().iter().any(|item| matches!(item,BrainInput::Observation {observation,..} if observation.observation_id == client.observation_id)));
@@ -1864,7 +1864,7 @@ async fn client_observe_cannot_change_or_supply_the_dialogue_frame() {
 
 #[tokio::test]
 async fn overlay_transports_numbered_vectors_and_one_exclusive_trusted_card() {
-    use deskdive::{
+    use rustysky::{
         daemon::{AgentPermissionDecision, AgentPermissionRequest, JobRef},
         desktop::Rect,
         overlay::{
@@ -1912,7 +1912,7 @@ async fn overlay_transports_numbered_vectors_and_one_exclusive_trusted_card() {
         prompt: ReviewPrompt {
             review_id: 4,
             presentation_id: 7,
-            details: deskdive::overlay::ReviewDetails::from_summary("click"),
+            details: rustysky::overlay::ReviewDetails::from_summary("click"),
             deadline: tokio::time::Instant::now() + std::time::Duration::from_secs(5),
         },
         preview: Some(target),
@@ -1987,7 +1987,7 @@ async fn overlay_transports_numbered_vectors_and_one_exclusive_trusted_card() {
     let fresh = events.next().await.unwrap().unwrap();
     assert_eq!(next.agent_decision(&fresh), Some(&allow));
 
-    let noop = deskdive::overlay::NoopOverlay::new();
+    let noop = rustysky::overlay::NoopOverlay::new();
     assert!(
         noop.present_trusted(scene.clone(), HudContext::default(), next)
             .await
@@ -2000,7 +2000,7 @@ async fn overlay_transports_numbered_vectors_and_one_exclusive_trusted_card() {
 
 #[test]
 fn catalog_discovers_local_packs_and_falls_back_per_state() {
-    use deskdive::overlay::companion::{
+    use rustysky::overlay::companion::{
         CompanionState, SkinCatalog, SkinFrame, SkinId, SkinLoadOutcome,
     };
     let root = tempfile::tempdir().unwrap();
@@ -2041,7 +2041,7 @@ fn catalog_discovers_local_packs_and_falls_back_per_state() {
 
 #[tokio::test]
 async fn terminal_command_retains_unverified_input_through_stream_finish() {
-    use deskdive::{
+    use rustysky::{
         control::{CommandOrigin, CommandOutcome, ResultMsg},
         models::{BrainEvent, BrainInput},
     };
@@ -2082,7 +2082,7 @@ async fn terminal_command_retains_unverified_input_through_stream_finish() {
 
 #[tokio::test]
 async fn presentation_slot_is_claimed_before_poll_and_released_on_drop() {
-    use deskdive::{
+    use rustysky::{
         desktop::Rect,
         overlay::{
             ConfirmPreview, FakeOverlay, HudContext, Overlay, PillState, ReviewPrompt, Scene,
@@ -2106,7 +2106,7 @@ async fn presentation_slot_is_claimed_before_poll_and_released_on_drop() {
         prompt: ReviewPrompt {
             review_id: id,
             presentation_id: id,
-            details: deskdive::overlay::ReviewDetails::from_summary("Click"),
+            details: rustysky::overlay::ReviewDetails::from_summary("Click"),
             deadline: tokio::time::Instant::now() + std::time::Duration::from_secs(5),
         },
         preview: None,
@@ -2140,7 +2140,7 @@ async fn presentation_slot_is_claimed_before_poll_and_released_on_drop() {
 
 #[tokio::test]
 async fn brain_context_and_epoch_replacement_keep_the_selected_memory_profile() {
-    use deskdive::{
+    use rustysky::{
         config::{EpochSnapshot, MemoryRevision, MemorySnapshot},
         control::{ControlConfig, ExecutionMode},
         models::{
@@ -2201,7 +2201,7 @@ async fn brain_context_and_epoch_replacement_keep_the_selected_memory_profile() 
 
 #[test]
 fn block_feedback_round_trips_exact_progress_and_abort_state() {
-    use deskdive::{
+    use rustysky::{
         control::{BlockOutcome, ResultMsg, SessionState},
         models::BrainInput,
     };
@@ -2242,8 +2242,8 @@ fn block_feedback_round_trips_exact_progress_and_abort_state() {
 
 #[test]
 fn spatial_history_record_round_trips_and_misses_unknown_timestamps() {
-    use deskdive::control::SessionState;
-    use deskdive::telemetry::{
+    use rustysky::control::SessionState;
+    use rustysky::telemetry::{
         HistoryRecord, HistoryStep, JsonlLedger, TelemetryEvent, TelemetrySink,
         history::{
             HistoryAction, HistoryDescriptor, HistoryDisposition, HistoryPoint, HistorySteps,
@@ -2294,8 +2294,8 @@ fn spatial_history_record_round_trips_and_misses_unknown_timestamps() {
 
 #[test]
 fn catalog_and_route_plan_preserve_legacy_compatibility_and_session_meter() {
-    use deskdive::config::{AppConfig, ProviderConfig};
-    use deskdive::models::{
+    use rustysky::config::{AppConfig, ProviderConfig};
+    use rustysky::models::{
         CapabilityRole, Catalog, DecisionPlan, DisclosureTier, ModelError, RoutePlan, SessionMeter,
         WireProtocol, brain::Usage,
     };
@@ -2390,7 +2390,7 @@ fn catalog_and_route_plan_preserve_legacy_compatibility_and_session_meter() {
 
 #[test]
 fn authority_epoch_and_desktop_claim_contracts() {
-    use deskdive::control::{
+    use rustysky::control::{
         Authority, ClaimError, DesktopClaim, ExecutionEpoch, GrantOwner, ProposalOrigin,
     };
     use std::time::Instant;
@@ -2431,11 +2431,11 @@ fn authority_epoch_and_desktop_claim_contracts() {
 
 #[test]
 fn submission_outcome_round_trips_over_json_and_msgpack() {
-    use deskdive::control::{BlockOutcome, GrantOwner, SessionState};
-    use deskdive::host::{
+    use rustysky::control::{BlockOutcome, GrantOwner, SessionState};
+    use rustysky::host::{
         Assessment, ExecutionReceipt, Plan, Rejection, ReviewId, SubmissionOutcome,
     };
-    use deskdive::models::Verdict;
+    use rustysky::models::Verdict;
 
     let receipt = ExecutionReceipt {
         observation_id: 9,
@@ -2479,7 +2479,7 @@ fn submission_outcome_round_trips_over_json_and_msgpack() {
 
 #[tokio::test]
 async fn still_feedback_is_correlated_and_never_attaches_the_last_observation() {
-    use deskdive::{
+    use rustysky::{
         control::{ExecutionMode, ResultMsg},
         models::BrainInput,
     };
@@ -2518,7 +2518,7 @@ async fn still_feedback_is_correlated_and_never_attaches_the_last_observation() 
                         .lock()
                         .unwrap()
                         .iter()
-                        .any(|s| matches!(s.pill, deskdive::overlay::PillState::Reviewing(_)))
+                        .any(|s| matches!(s.pill, rustysky::overlay::PillState::Reviewing(_)))
                     {
                         tokio::task::yield_now().await;
                     }
@@ -2566,7 +2566,7 @@ async fn still_feedback_is_correlated_and_never_attaches_the_last_observation() 
 
 #[tokio::test]
 async fn physical_hold_sends_cues_only_during_a_live_conversation_and_retires_before_review() {
-    use deskdive::{
+    use rustysky::{
         control::{ExecutionMode, SessionState},
         desktop::{DesktopBackend, InputKind, PointerState},
         frame::FrameDelivery,

@@ -70,13 +70,13 @@ fn owner_acl(path: &Path, create: bool) -> io::Result<()> {
     let script = r#"
     $ErrorActionPreference = 'Stop'
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-    $acl = Get-Acl -LiteralPath $env:DESKDIVE_ACL_PATH
-    if ($env:DESKDIVE_ACL_CREATE -eq 'true') {
+    $acl = Get-Acl -LiteralPath $env:RUSTYSKY_ACL_PATH
+    if ($env:RUSTYSKY_ACL_CREATE -eq 'true') {
         $acl.SetAccessRuleProtection($true,$false)
         $acl.SetOwner($sid)
         $acl.SetAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))
-        Set-Acl -LiteralPath $env:DESKDIVE_ACL_PATH -AclObject $acl
-        $acl = Get-Acl -LiteralPath $env:DESKDIVE_ACL_PATH
+        Set-Acl -LiteralPath $env:RUSTYSKY_ACL_PATH -AclObject $acl
+        $acl = Get-Acl -LiteralPath $env:RUSTYSKY_ACL_PATH
     }
     if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid) {exit 1}
     foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
@@ -88,8 +88,8 @@ fn owner_acl(path: &Path, create: bool) -> io::Result<()> {
     let status = std::process::Command::new("powershell.exe")
         .env_remove("PSModulePath")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env("DESKDIVE_ACL_PATH", path)
-        .env("DESKDIVE_ACL_CREATE", create.to_string())
+        .env("RUSTYSKY_ACL_PATH", path)
+        .env("RUSTYSKY_ACL_CREATE", create.to_string())
         .status()?;
     if status.success() {
         Ok(())

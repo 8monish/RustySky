@@ -1,24 +1,24 @@
 # Linux Wayland and X11 Guide
 
-On Linux, DeskDive detects your display server automatically and verifies that it answers, so a Wayland desktop that also exposes XWayland is recognized accurately. Run `deskdive doctor --json` to inspect the active backend and fix commands.
+On Linux, RustySky detects your display server automatically and verifies that it answers, so a Wayland desktop that also exposes XWayland is recognized accurately. Run `rustysky doctor --json` to inspect the active backend and fix commands.
 
 ## Wayland is now built into official Linux releases
 
 Starting with `v0.4.0`, both Linux release archives (`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, `GLIBC 2.39` baseline on Ubuntu 24.04) are compiled with `--features wayland`. If building from source, pass the feature flag explicitly:
 
 ```sh
-cargo install --locked --features wayland --git https://github.com/lymvista/DeskDive
+cargo install --locked --features wayland --git https://github.com/8monish/RustySky
 ```
 
 ## Session selection
 
-In rare ambiguous cases (such as nested compositors), an interactive terminal asks once and remembers your choice. In non-interactive contexts (pipes or `deskdive mcp`), DeskDive follows the declared session automatically.
+In rare ambiguous cases (such as nested compositors), an interactive terminal asks once and remembers your choice. In non-interactive contexts (pipes or `rustysky mcp`), RustySky follows the declared session automatically.
 
 ```sh
-deskdive run --session wayland                  # choose explicitly (also: --session x11)
-DESKDIVE_SESSION=x11 deskdive run               # override from environment
-deskdive run --forget-session                   # clear a remembered choice
-deskdive mcp --print-config --session wayland   # keep --session in the printed MCP command
+rustysky run --session wayland                  # choose explicitly (also: --session x11)
+RUSTYSKY_SESSION=x11 rustysky run               # override from environment
+rustysky run --forget-session                   # clear a remembered choice
+rustysky mcp --print-config --session wayland   # keep --session in the printed MCP command
 ```
 
 ## Compositor matrix (`v0.4.2`)
@@ -37,10 +37,10 @@ deskdive mcp --print-config --session wayland   # keep --session in the printed 
 
 ## KDE Plasma registration
 
-Run `deskdive register` once (or `deskdive register --overwrite` to update an existing entry while keeping unrelated keys) so KWin authorizes `ScreenShot2` in `~/.local/share/applications/deskdive.desktop`. `deskdive doctor` checks whether the entry is present without modifying it.
+Run `rustysky register` once (or `rustysky register --overwrite` to update an existing entry while keeping unrelated keys) so KWin authorizes `ScreenShot2` in `~/.local/share/applications/rustysky.desktop`. `rustysky doctor` checks whether the entry is present without modifying it.
 
 ## Safety boundary on native Wayland
 
 Native Wayland currently remains capture-only: pointer/keyboard actuation is not enabled and `Confirm` / ACP approval cards return `Unavailable` (fail-closed). On Wayland desktops that provide XWayland, `--session x11` remains available for full interactive confirmation. Always pass `--session wayland` explicitly when testing native Wayland behavior, because automatic detection can select X11 when both are reachable.
 
-Wayland compositors vary across distributions and GPU drivers. Issues and PRs with `deskdive doctor --json` output are welcome in the issue tracker or the Wayland thread in GitHub Discussions.
+Wayland compositors vary across distributions and GPU drivers. Issues and PRs with `rustysky doctor --json` output are welcome in the issue tracker or the Wayland thread in GitHub Discussions.

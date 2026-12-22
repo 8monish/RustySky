@@ -4,7 +4,7 @@ pub mod fixture;
 #[path = "control_support.rs"]
 pub mod support;
 
-use deskdive::{
+use rustysky::{
     bench,
     desktop::{
         Capabilities, CaptureRequest, DesktopBackend, DesktopError, InputEvent, Observation,
@@ -58,7 +58,7 @@ fn window(id: &str, title: &str) -> WindowInfo {
 #[cfg(target_os = "linux")]
 mod launch {
     use super::*;
-    use deskdive::{
+    use rustysky::{
         control::{Evidence, ResultMsg, SessionState, Update, start_control},
         desktop::{FocusCandidate, InputKind, InterventionSource, win32_plan},
     };
@@ -184,7 +184,7 @@ mod launch {
     }
 
     async fn exercise(case: Case) {
-        const LOG: &str = "DESKDIVE_TEST_LAUNCH_LOG";
+        const LOG: &str = "RUSTYSKY_TEST_LAUNCH_LOG";
         let target = match case {
             Case::Cold => "Microsoft Edge",
             Case::Ambiguous => "Copilot",
@@ -196,7 +196,7 @@ mod launch {
             let launcher = dir.path().join("gtk-launch");
             fs::write(
                 &launcher,
-                "#!/bin/sh\necho \"$1\" >> \"$DESKDIVE_TEST_LAUNCH_LOG\"\n",
+                "#!/bin/sh\necho \"$1\" >> \"$RUSTYSKY_TEST_LAUNCH_LOG\"\n",
             )
             .unwrap();
             fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
@@ -396,7 +396,7 @@ async fn os_predicates_short_circuit_without_network_and_require_real_evidence()
 
 #[tokio::test]
 async fn pixel_change_hashes_only_the_requested_desktop_roi_and_requires_stable_geometry() {
-    let roi = deskdive::desktop::Rect {
+    let roi = rustysky::desktop::Rect {
         x: -150,
         y: 70,
         width: 101,
@@ -445,7 +445,7 @@ async fn unchanged_auto_roi_sends_both_full_frames_but_a_changed_target_resolves
         config.model = Some("vision".into());
         let verifier = verify::build(&config, None).unwrap();
         let mut input = check(None);
-        input.target_roi = Some(deskdive::desktop::Rect {
+        input.target_roi = Some(rustysky::desktop::Rect {
             x: -150,
             y: 70,
             width: 101,
@@ -517,9 +517,9 @@ async fn unchanged_auto_roi_sends_both_full_frames_but_a_changed_target_resolves
 
 #[tokio::test]
 async fn aggregate_verifies_the_effective_roi_locally_and_forwards_it_only_when_uncertain() {
-    use deskdive::models::routing::{RoutingConfig, build_models};
+    use rustysky::models::routing::{RoutingConfig, build_models};
 
-    let roi = deskdive::desktop::Rect {
+    let roi = rustysky::desktop::Rect {
         x: -150,
         y: 70,
         width: 101,
@@ -1012,7 +1012,7 @@ async fn named_grounder_comparison_reuses_a_real_frame_and_keeps_results_separat
         grounders: &[("one", &*a), ("two", &*b)],
         targets: &[bench::GroundingCase {
             query: "Left edge".into(),
-            expected: deskdive::desktop::NormPoint { x: 0., y: 0.5 },
+            expected: rustysky::desktop::NormPoint { x: 0., y: 0.5 },
             tolerance_px: 1.,
         }],
     };
@@ -1042,7 +1042,7 @@ async fn invalid_ground_truth_is_rejected_before_capturing_or_writing_reports() 
     let desktop = TestDesktop::default();
     let bad = bench::GroundingCase {
         query: "Line".into(),
-        expected: deskdive::desktop::NormPoint { x: 1., y: 0.2 },
+        expected: rustysky::desktop::NormPoint { x: 1., y: 0.2 },
         tolerance_px: f64::NAN,
     };
     let options = bench::BenchOptions {
@@ -1105,7 +1105,7 @@ async fn cancelling_systemone_while_waiting_for_a_response_stops_the_request() {
 
 #[test]
 fn frame_gate_compares_against_the_acknowledged_scene() {
-    use deskdive::{
+    use rustysky::{
         desktop::{MonitorInfo, Rect},
         frame::{FrameGate, FrameReason},
     };
@@ -1163,7 +1163,7 @@ fn frame_gate_compares_against_the_acknowledged_scene() {
 
 #[tokio::test]
 async fn cloud_roi_resolves_caret_jitter_and_transitions_locally() {
-    use deskdive::frame::{FrameGate, RoiComparison};
+    use rustysky::frame::{FrameGate, RoiComparison};
     let mut input = check(None);
     let roi = input.before.bounds;
     let gate = FrameGate::default();
@@ -1203,7 +1203,7 @@ async fn cloud_roi_resolves_caret_jitter_and_transitions_locally() {
         gate.compare_roi(
             &input.before,
             &input.after,
-            deskdive::desktop::Rect {
+            rustysky::desktop::Rect {
                 x: roi.x - 1,
                 ..roi
             }
@@ -1216,7 +1216,7 @@ async fn cloud_roi_resolves_caret_jitter_and_transitions_locally() {
 
 #[test]
 fn dirty_bounds_cover_the_source_bin_on_a_scaled_capture() {
-    use deskdive::frame::{FrameGate, FrameSignature};
+    use rustysky::frame::{FrameGate, FrameSignature};
     let mut obs = observation(1);
     obs.bounds.width = 600;
     obs.bounds.height = 320;
@@ -1238,7 +1238,7 @@ fn dirty_bounds_cover_the_source_bin_on_a_scaled_capture() {
 
 #[tokio::test]
 async fn decider_backends_bound_history_validate_indices_and_fail_closed_on_risk() {
-    use deskdive::{
+    use rustysky::{
         control::{Action, Update},
         models::{
             AddressabilityVerdict, RerankInput, RerankVerdict, RiskEscalation, RiskInput, decider,
@@ -1324,7 +1324,7 @@ async fn decider_backends_bound_history_validate_indices_and_fail_closed_on_risk
 
 #[tokio::test]
 async fn injected_decider_receives_frames_only_after_local_evidence_runs_out() {
-    use deskdive::models::LocalDecider;
+    use rustysky::models::LocalDecider;
     let verifier = verify::build_with_decider(Arc::new(LocalDecider::default()), None);
     let input = check(Some(OsPredicate::ClipboardMatches {
         expected_digest: 1,
@@ -1342,7 +1342,7 @@ async fn injected_decider_receives_frames_only_after_local_evidence_runs_out() {
 
 #[tokio::test]
 async fn composite_decider_only_sends_ambiguous_evidence_and_never_relaxes_review() {
-    use deskdive::{
+    use rustysky::{
         control::{Action, Update},
         models::{
             RerankInput, RerankVerdict, RiskEscalation, RiskInput, VerifyFramesInput, decider,
@@ -1410,7 +1410,7 @@ async fn composite_decider_only_sends_ambiguous_evidence_and_never_relaxes_revie
 #[tokio::test]
 async fn paid_decider_rejects_exhausted_budget_cancellation_and_oversized_input_before_connecting()
 {
-    use deskdive::models::{BudgetGuard, decider};
+    use rustysky::models::{BudgetGuard, decider};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let d = decider::build(
         &profile(

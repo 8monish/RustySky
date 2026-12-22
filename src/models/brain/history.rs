@@ -489,7 +489,7 @@ pub(in crate::models) async fn load_memory(
     tokio::task::spawn_blocking(move || {
         let root = std::env::home_dir()
             .ok_or(std::io::ErrorKind::NotFound)?
-            .join(".config/deskdive");
+            .join(".config/rustysky");
         MemoryStore::new(root, &profile)?.load()
     })
     .await

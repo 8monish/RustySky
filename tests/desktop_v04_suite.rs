@@ -1,4 +1,4 @@
-use deskdive::desktop::*;
+use rustysky::desktop::*;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 

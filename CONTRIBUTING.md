@@ -1,8 +1,8 @@
-# Contributing to DeskDive
+# Contributing to RustySky
 
-DeskDive is built around a small core (~10-14 MB single native binary across macOS, Windows, and Linux) and fast iteration. Because the primary maintainer's workstation runs Linux X11, community contributions across macOS, Windows, Wayland compositors, and local model setups are essential. See [`GOVERNANCE.md`](GOVERNANCE.md) for priority platform areas and the path to becoming a Triage Collaborator or Platform Maintainer.
+RustySky is built around a small core (~10-14 MB single native binary across macOS, Windows, and Linux) and fast iteration. Because the primary maintainer's workstation runs Linux X11, community contributions across macOS, Windows, Wayland compositors, and local model setups are essential. See [`GOVERNANCE.md`](GOVERNANCE.md) for priority platform areas and the path to becoming a Triage Collaborator or Platform Maintainer.
 
-DeskDive follows a **two-track contribution model: small focused PRs merged directly, and large or core-area proposals consolidated per release**: narrow, verified fixes are lightweight to open and merge directly, while larger features and core-area changes are queued by default for batch architectural consolidation in an upcoming release so the codebase stays cohesive and contributors do not spend time repeatedly rebasing. Safety, licensing, binary-size, and verification standards before merge remain strict.
+RustySky follows a **two-track contribution model: small focused PRs merged directly, and large or core-area proposals consolidated per release**: narrow, verified fixes are lightweight to open and merge directly, while larger features and core-area changes are queued by default for batch architectural consolidation in an upcoming release so the codebase stays cohesive and contributors do not spend time repeatedly rebasing. Safety, licensing, binary-size, and verification standards before merge remain strict.
 
 ## Before opening a pull request
 
@@ -54,22 +54,22 @@ We typically do not merge:
 
 ### Questions and setup help
 
-Use [GitHub Discussions](https://github.com/lymvista/DeskDive/discussions) for installation questions, routing configs, and local model setups instead of opening an issue.
+Use [GitHub Discussions](https://github.com/8monish/RustySky/discussions) for installation questions, routing configs, and local model setups instead of opening an issue.
 
 Community expectations are in the [Code of Conduct](CODE_OF_CONDUCT.md). Supported keyboard/contrast behaviors and known barriers are documented in the [Accessibility Statement](ACCESSIBILITY.md).
 
 ## Your first pull request
 
-DeskDive uses the fork-and-pull-request workflow: submit changes from your own fork, then open a pull request against `main`. Work on one issue at a time: one branch and one pull request per issue.
+RustySky uses the fork-and-pull-request workflow: submit changes from your own fork, then open a pull request against `main`. Work on one issue at a time: one branch and one pull request per issue.
 
 ### 1. Fork, clone, and add upstream
 
-Fork [DeskDive](https://github.com/lymvista/DeskDive) and clone your fork, then track the original repository as `upstream`:
+Fork [RustySky](https://github.com/8monish/RustySky) and clone your fork, then track the original repository as `upstream`:
 
 ```sh
-git clone https://github.com/<your-username>/DeskDive.git
-cd DeskDive
-git remote add upstream https://github.com/lymvista/DeskDive.git
+git clone https://github.com/<your-username>/RustySky.git
+cd RustySky
+git remote add upstream https://github.com/8monish/RustySky.git
 git fetch upstream
 ```
 
@@ -86,7 +86,7 @@ If `upstream/main` moves while you work, `git fetch upstream` and `git rebase up
 
 ### 3. Open the pull request, then resync
 
-Open a pull request from your fork's branch to `lymvista/DeskDive` on `main`, completing the [pull request template](.github/PULL_REQUEST_TEMPLATE.md). After it merges, refresh `main` before starting the next issue:
+Open a pull request from your fork's branch to `8monish/RustySky` on `main`, completing the [pull request template](.github/PULL_REQUEST_TEMPLATE.md). After it merges, refresh `main` before starting the next issue:
 
 ```sh
 git switch main
@@ -98,7 +98,7 @@ git push origin main
 
 ## AI-assisted contributions
 
-**AI-assisted and AI-written code is welcome.** DeskDive evaluates contributions by working behavior, narrow scope, and verification results, not by which editor or model helped write the patch.
+**AI-assisted and AI-written code is welcome.** RustySky evaluates contributions by working behavior, narrow scope, and verification results, not by which editor or model helped write the patch.
 
 Every PR using AI tools must meet the same standards:
 
@@ -110,7 +110,7 @@ Autonomous unreviewed agent PRs, untested PRs (whether human- or AI-written), or
 
 ## Review cadence and community testing
 
-- DeskDive reviews and merges focused Track 1 PRs on a regular cadence prioritized by milestone and impact, especially verified real-hardware platform fixes.
+- RustySky reviews and merges focused Track 1 PRs on a regular cadence prioritized by milestone and impact, especially verified real-hardware platform fixes.
 - Passing CI and local tests are the entry floor for review, not the merge bar by themselves; every PR is also checked for architectural fit, fail-closed defaults, scope discipline, accurate docs/disclosures, and effective regression tests.
 - Keep diffs small and focused; split structural refactors from behavior changes so reviews converge cleanly.
 - Keep no more than 3 open PRs at a time per contributor, and avoid stacking overlapping PRs in review.
@@ -131,7 +131,7 @@ Autonomous unreviewed agent PRs, untested PRs (whether human- or AI-written), or
   parsing. Offload blocking OS or subprocess calls with `spawn_blocking`.
 - Keep platform code in target-specific modules. Gate Wayland and compositor
   support behind `--features wayland`. Report unsupported capabilities in
-  `Capabilities` and `deskdive doctor`.
+  `Capabilities` and `rustysky doctor`.
 - Keep IPC messages and cross-surface action schemas backwards-compatible, or
   explicitly negotiate capabilities so older daemons do not silently ignore new
   fields.
@@ -151,9 +151,9 @@ Autonomous unreviewed agent PRs, untested PRs (whether human- or AI-written), or
   MCP requests, model output, and synthetic input must never bypass this gate.
 - Exclude the HUD from screenshots and restore it after capture, including on
   error or cancellation.
-- Keep docs, `deskdive.example.toml`, and privacy or local-first disclosures
+- Keep docs, `rustysky.example.toml`, and privacy or local-first disclosures
   accurate for actual runtime defaults, model roles, and remote endpoints.
-- `deskdive mcp` owns stdin and stdout. Write only newline-delimited JSON-RPC
+- `rustysky mcp` owns stdin and stdout. Write only newline-delimited JSON-RPC
   to stdout, send diagnostics to stderr, and never prompt on a TTY.
 - External command backends are opt-in through validated local TOML. Pass
   arguments as argv arrays and forbid `sh -c` interpolation. Bound execution
@@ -178,7 +178,7 @@ xvfb-run -a cargo test --locked
 xvfb-run -a cargo test --locked --features wayland
 ```
 
-Write regression tests that fail on pre-fix code and mirror real OS metadata when testing platform behavior. For OS-only test files with platform-specific imports or helpers, put `#![cfg(target_os = "...")]` at the crate root. In CLI tests, clear inherited environment variables that can change behavior (for example, `DESKDIVE_SESSION`). Keep revisions focused on the fix without accumulating unrelated refactors or dead helpers.
+Write regression tests that fail on pre-fix code and mirror real OS metadata when testing platform behavior. For OS-only test files with platform-specific imports or helpers, put `#![cfg(target_os = "...")]` at the crate root. In CLI tests, clear inherited environment variables that can change behavior (for example, `RUSTYSKY_SESSION`). Keep revisions focused on the fix without accumulating unrelated refactors or dead helpers.
 
 Report the OS, hardware or compositor, and observed before/after results for real desktop testing. Include exact commands and results for automated tests, builds, and lints, and state clearly what remains unverified. Never commit API keys, model weights, virtual environments, or private screen recordings.
 

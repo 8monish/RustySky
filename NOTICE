@@ -1,3 +1,13 @@
+RustySky
+Copyright (c) 2026 8monish
+
+RustySky is a modified version of DeskDive 0.4.2.
+Copyright (c) 2026 DeskDive contributors
+https://github.com/lymvista/DeskDive
+MIT OR Apache-2.0. Files were renamed and changed; see the commit history.
+
+The notices below come from DeskDive and still apply.
+
 DeskDive
 
 Design and protocol credits
@@ -91,26 +101,10 @@ Copyright (c) 2017 Drew DeVault
 https://gitlab.freedesktop.org/wlroots/wlr-protocols
 Wayland layer-shell protocol definition in protocols/wlr-layer-shell-unstable-v1.xml. MIT.
 
-Bundled web fonts (site/assets/fonts)
--------------------------------------
-JetBrains Mono
-Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
-SIL Open Font License 1.1.
-
-Plus Jakarta Sans
-Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
-SIL Open Font License 1.1.
-
-Space Grotesk
-Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)
-SIL Open Font License 1.1.
-
 License texts
 -------------
 THIRD_PARTY_LICENSES/Apache-2.0.txt applies to opendyv, open-skydive,
 OPENDIVE, Steelman-Labs/dexter, self_cell and r-efi as indicated above.
-THIRD_PARTY_LICENSES/OFL-1.1.txt applies to JetBrains Mono, Plus Jakarta Sans,
-and Space Grotesk under site/assets/fonts/.
 THIRD_PARTY_LICENSES/open-skydive-MIT.txt
 THIRD_PARTY_LICENSES/freefall-MIT.txt
 THIRD_PARTY_LICENSES/crossterm-MIT.txt

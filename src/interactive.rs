@@ -1,6 +1,6 @@
 use std::io::{self, BufRead, IsTerminal, Write};
 
-use deskdive::{
+use rustysky::{
     control::{CommandOutcome, ControlError, ControlHandle, SessionEvent, SessionState},
     daemon::IpcRequest,
     host::{Host, IpcHost},
@@ -16,7 +16,7 @@ use super::Error;
 fn console() -> io::Result<mpsc::Receiver<io::Result<String>>> {
     let (tx, rx) = mpsc::channel(8);
     std::thread::Builder::new()
-        .name("deskdive-stdin".into())
+        .name("rustysky-stdin".into())
         .spawn(move || {
             for line in io::stdin().lock().lines() {
                 let failed = line.is_err();
@@ -28,7 +28,7 @@ fn console() -> io::Result<mpsc::Receiver<io::Result<String>>> {
     Ok(rx)
 }
 
-fn show(state: SessionState, cause: Option<deskdive::control::PauseCause>, locale: Locale) {
+fn show(state: SessionState, cause: Option<rustysky::control::PauseCause>, locale: Locale) {
     let key = match state {
         SessionState::Ready => StatusReady,
         SessionState::Listening => StatusListening,
@@ -151,7 +151,7 @@ pub async fn run(
                         failed = true;
                         eprintln!("Use /reconnect if the monitor disconnected, /resume after a pause, or finish the current review.");
                     }
-                    Err(ControlError::Model(deskdive::models::ModelError::Unavailable(reason))) if interactive => {
+                    Err(ControlError::Model(rustysky::models::ModelError::Unavailable(reason))) if interactive => {
                         failed = true;
                         eprintln!("{reason}");
                     }

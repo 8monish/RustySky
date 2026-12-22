@@ -1,15 +1,15 @@
 # Architecture and Extension Guide
 
-DeskDive `v0.4.2` organizes the codebase into clear, decoupled layers so new models, desktop environments, and agent integrations plug into existing interfaces instead of patching across unrelated modules.
+RustySky `v0.4.2` organizes the codebase into clear, decoupled layers so new models, desktop environments, and agent integrations plug into existing interfaces instead of patching across unrelated modules.
 
 ## System overview
 
 ```mermaid
 flowchart TB
   subgraph L1["1. Entry Points"]
-    UI["deskdive ui\n(Wizard + 4-view TUI)"]
+    UI["rustysky ui\n(Wizard + 4-view TUI)"]
     CLI["18 CLI commands\n(--json)"]
-    MCP["deskdive mcp / connect\n(Claude Code, Codex, OpenCode, Cursor)"]
+    MCP["rustysky mcp / connect\n(Claude Code, Codex, OpenCode, Cursor)"]
     ACP["Local ACP uplinks\n(qwen, gemini, codex-acp, claude-agent-acp)"]
     HUD["Native HUD & Tray\n(Pill, Companion, Confirm cards)"]
   end
@@ -47,19 +47,19 @@ In `v0.3`, a single interactive loop mixed display calls, model turns, overlays,
 `v0.4.2` separates responsibilities into explicit contracts:
 
 1. **Entry points (`src/cli/`, `src/tui/`, `src/mcp.rs`, `src/connect/`, `src/overlay/`, `src/tray/`)**
-   All user-facing surfaces talk to the same daemon IPC or direct control interfaces. The TUI never duplicates safety logic, and `deskdive connect` edits only DeskDive's own MCP entry inside supported host configurations.
+   All user-facing surfaces talk to the same daemon IPC or direct control interfaces. The TUI never duplicates safety logic, and `rustysky connect` edits only RustySky's own MCP entry inside supported host configurations.
 2. **Resident daemon and local IPC (`src/daemon/`, `src/host/`)**
-   A single background process owns active desktop sessions under an exclusive lock (`DesktopClaim`). Local IPC runs over a `0700` Unix domain socket (falling back cleanly to `$XDG_RUNTIME_DIR` or `/tmp/deskdive-<uid>-<hash>` when `$HOME` exceeds `SUN_LEN`) or a current-SID-restricted Windows Named Pipe. Attached callers negotiate optional `desktop_act` submission options (`post_action`, `return_observation`) while keeping unknown older peers rejected and preserving grants across disconnects. Local ACP agent jobs (`src/daemon/acp.rs`, `src/daemon/uplink.rs`) run through this same layer so approval prompts reach the native desktop card.
+   A single background process owns active desktop sessions under an exclusive lock (`DesktopClaim`). Local IPC runs over a `0700` Unix domain socket (falling back cleanly to `$XDG_RUNTIME_DIR` or `/tmp/rustysky-<uid>-<hash>` when `$HOME` exceeds `SUN_LEN`) or a current-SID-restricted Windows Named Pipe. Attached callers negotiate optional `desktop_act` submission options (`post_action`, `return_observation`) while keeping unknown older peers rejected and preserving grants across disconnects. Local ACP agent jobs (`src/daemon/acp.rs`, `src/daemon/uplink.rs`) run through this same layer so approval prompts reach the native desktop card.
 3. **Single-writer control and safety gate (`src/control/`)**
    `Owner`, `Authority`, `Gate`, and `Motion` enforce execution modes (`standard`, `step_confirm`, `dry_run`, `guide`), input provenance (`Physical`, `Synthetic`, `ExternalInjected`), instant stop, repeat guards, review-time pause causes, Hold-F8 conversational pointing (derived view only, zero mutation of clean source frames), and the `Calm` `300 ms` pre-click guard. External MCP calls and synthetic inputs cannot approve `Confirm` or ACP approval cards; external injected input can interrupt only when explicitly opted in.
 4. **Five-role inference router (`src/models/`, `src/config/`)**
-   `Catalog` resolves provider definitions and role bindings from `deskdive.toml` (`version = 1`) into a unified `RoutePlan` across bounded HTTP and realtime WebSocket exchanges (`src/models/exchange/`). Public HTTP headers travel on HTTP model and transcription requests only (never on proxy handshakes or WebSocket upgrades), transcription language hints stay scoped to Speech requests, and generic endpoints never silently substitute stale default model IDs.
+   `Catalog` resolves provider definitions and role bindings from `rustysky.toml` (`version = 1`) into a unified `RoutePlan` across bounded HTTP and realtime WebSocket exchanges (`src/models/exchange/`). Public HTTP headers travel on HTTP model and transcription requests only (never on proxy handshakes or WebSocket upgrades), transcription language hints stay scoped to Speech requests, and generic endpoints never silently substitute stale default model IDs.
 5. **Four unified desktop backends (`src/desktop/`)**
    `driver.rs` defines the shared capture, input, monitor, and window contract implemented by `x11/`, `wayland.rs` + `kwin.rs`, `macos/`, and `win32/`. Clean source observations stay isolated from operator recordings (`src/recording/`), Still Export (`src/screenshots.rs`), and optional Windows passive-annotation sharing (trusted HUD layers always remain excluded). Still Export is off by default. Setting `[screenshots] dir` enables the Brain’s `save_screenshot` tool in `standard` and `step_confirm` for one clean frame per turn. Each save shows a local notice and requires individual approval in `step_confirm`. Each backend reports supported capabilities explicitly; native Wayland remains capture-only without physical input actuation or trusted confirmation cards.
 6. **Private state and telemetry (`src/config/memory.rs`, `src/telemetry/`)**
-   Secrets stay in the environment or owner-only credential store (`0600`), standalone `run --dev` diagnostics write redacted metadata to `stderr` only, memory rejects secret-like lines and saved still paths/bytes, and token/latency ledgers power `deskdive usage` and `deskdive history`.
+   Secrets stay in the environment or owner-only credential store (`0600`), standalone `run --dev` diagnostics write redacted metadata to `stderr` only, memory rejects secret-like lines and saved still paths/bytes, and token/latency ledgers power `rustysky usage` and `rustysky history`.
 
-## Where to extend DeskDive
+## Where to extend RustySky
 
 | Task | Primary files |
 | --- | --- |
@@ -79,4 +79,4 @@ In `v0.3`, a single interactive loop mixed display calls, model turns, overlays,
 
 - After `v0.4.0` lands on `main`, development returns to open PR intake and regular `v0.4.x` releases to absorb queued and new community PRs faster.
 - Planned internal cleanup for `v0.4.x` includes splitting `src/desktop/wayland.rs`, trimming `Overlay` trait defaults, and moving shared value types into a neutral module without changing public CLI or config contracts.
-- Compatibility across four operating systems and multiple compositors may still have uncovered edge cases. Issues and PRs with `deskdive doctor --json` output are welcome.
+- Compatibility across four operating systems and multiple compositors may still have uncovered edge cases. Issues and PRs with `rustysky doctor --json` output are welcome.

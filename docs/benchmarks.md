@@ -30,7 +30,7 @@ All measurements below come from real builds and isolated verification runs comp
 
 | Compositor | Capture / UI verified | Median capture | Honest boundary |
 | --- | --- | --- | --- |
-| **KDE Plasma (KWin)** | `ScreenShot2` + `wlr-layer-shell` Pill/Popover + 6 locales + `StatusNotifierWatcher` tray (`deskdive register`) | **21.24 ms** (`n = 6`, virtual KWin) | Trusted `Confirm`/ACP cards refuse (`Unavailable`) without hardware input provenance |
+| **KDE Plasma (KWin)** | `ScreenShot2` + `wlr-layer-shell` Pill/Popover + 6 locales + `StatusNotifierWatcher` tray (`rustysky register`) | **21.24 ms** (`n = 6`, virtual KWin) | Trusted `Confirm`/ACP cards refuse (`Unavailable`) without hardware input provenance |
 | **Sway** | `wlr-layer-shell` HUD + live resize & HiDPI scale `1.0 -> 1.5 -> 1.0` | Verified | Same hardware-origin boundary on trusted confirmation |
 | **GNOME Shell** | `xdg-desktop-portal` ScreenCast capture + structured `doctor`/`self-check` JSON | **266.5 ms** (`n = 6`, nested) | No `wlr-layer-shell` overlay support on GNOME |
 | **Hyprland** | Headless nested test attempted under llvmpipe | Not verified in container | Container hit KMS dumb-buffer/GLES errors; real-GPU reports welcome |
@@ -53,7 +53,7 @@ All measurements below come from real builds and isolated verification runs comp
 
 - **Test suites**: `54/54` passed (`native_win32_suite` 9, `lib win32` 16, `authority_suite` 10, `host_suite` 8, `tui_suite` 11).
 - **Desktop & IPC**: Layered HUD (`Pill`, `Popover`, `Confirm`, `ACP`) verified on black and white backgrounds at `100%` and `150%` DPI without taskbar overlap; `TaskbarCreated` tray recovery after Explorer restart; UTF-8/CJK typing verified via clipboard; `dry_run` verified zero side effects; current-SID Named Pipe IPC (`DACL` locked).
-- **TUI daemon start**: Starting the daemon from `deskdive ui` reaches `Ready` at **~872 ms** and exits cleanly (`q` closes UI window within `68 ms`, leaving zero blank console windows).
+- **TUI daemon start**: Starting the daemon from `rustysky ui` reaches `Ready` at **~872 ms** and exits cleanly (`q` closes UI window within `68 ms`, leaving zero blank console windows).
 - **Known limitation**: Simultaneous mixed-DPI multi-monitor verification is still pending.
 
 ## Decider model comparison (RTX 4090, 46-case fixture suite)
@@ -78,4 +78,4 @@ Four operating systems and multiple compositors exceed what a small set of test 
 - Multi-channel laptop microphones and hosted SystemOne endpoints rejecting image payloads in tested wire formats.
 - Physical USB HID latency measurements on macOS and Windows (automated suites used injected OS events where noted).
 
-Issues and PRs with `deskdive doctor --json` output are welcome to help cover these cases in upcoming `v0.4.x` releases.
+Issues and PRs with `rustysky doctor --json` output are welcome to help cover these cases in upcoming `v0.4.x` releases.

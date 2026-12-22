@@ -1,4 +1,4 @@
-use deskdive::desktop::{DesktopError, InputSource, Rect, TextEntryEvidence};
+use rustysky::desktop::{DesktopError, InputSource, Rect, TextEntryEvidence};
 #[path = "../src/overlay/macos/viewport.rs"]
 mod viewport;
 use viewport::clamp_viewport;
@@ -275,12 +275,12 @@ fn damage_across_displays_maps_both_source_and_destination() {
 mod tray_macos;
 
 #[cfg(not(target_os = "macos"))]
-use deskdive::overlay;
+use rustysky::overlay;
 
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn status_item_keeps_distinct_recording_tags_when_the_menu_refreshes() {
-    use deskdive::{
+    use rustysky::{
         i18n::{I18nCatalog, Locale, MsgKey},
         recording::RecordingState,
     };
@@ -407,7 +407,7 @@ fn protected_key_down_guards_text_and_cmd_v_without_blocking_releases_or_control
 
 #[tokio::test]
 async fn tab_then_paste_and_successive_printable_keys_probe_the_current_focus() {
-    use deskdive::desktop::{DesktopBackend, FakeDesktop, Primitive};
+    use rustysky::desktop::{DesktopBackend, FakeDesktop, Primitive};
 
     for sequence in [["Tab", "Meta", "v"], ["a", "Tab", "b"]] {
         let desktop = FakeDesktop::new();
@@ -451,7 +451,7 @@ async fn tab_then_paste_and_successive_printable_keys_probe_the_current_focus() 
 
 #[tokio::test]
 async fn interrupting_a_blocked_paste_probe_releases_on_the_same_loop_before_100_ms() {
-    use deskdive::desktop::{DesktopBackend, FakeDesktop, MouseButton, Primitive};
+    use rustysky::desktop::{DesktopBackend, FakeDesktop, MouseButton, Primitive};
     use std::{
         sync::mpsc,
         time::{Duration, Instant},
