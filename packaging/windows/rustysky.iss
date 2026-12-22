@@ -50,11 +50,11 @@ Filename: "{app}\rustysky-app.exe"; Description: "Start RustySky"; Flags: nowait
 procedure StopRustySky;
 var
   Code: Integer;
-  Program: String;
+  Engine: String;
 begin
-  Program := ExpandConstant('{app}\rustysky.exe');
-  if FileExists(Program) then
-    Exec(Program, 'daemon stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Engine := ExpandConstant('{app}\rustysky.exe');
+  if FileExists(Engine) then
+    Exec(Engine, 'daemon stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/im rustysky-settings.exe', '', SW_HIDE,
     ewWaitUntilTerminated, Code);
 end;

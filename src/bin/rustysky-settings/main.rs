@@ -141,6 +141,7 @@ struct App {
     confirm_reset: bool,
     logo: egui::TextureHandle,
     intro: Option<Intro>,
+    finished_intro: Option<Intro>,
 }
 
 impl App {
@@ -181,6 +182,7 @@ impl App {
             confirm_reset: false,
             logo,
             intro: None,
+            finished_intro: None,
         };
         if first_run {
             app.intro = Some(Intro::new(cc.gl.as_ref(), default_shortcut()));
@@ -591,13 +593,17 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.receive();
+        if let (Some(intro), Some(gl)) = (self.finished_intro.take(), frame.gl()) {
+            intro.destroy(gl);
+        }
         if let Some(intro) = &mut self.intro {
             let done = egui::CentralPanel::default()
                 .frame(Frame::new().fill(PAGE))
                 .show(ui, |ui| intro.show(ui, &self.logo))
                 .inner;
             if done {
-                self.intro = None;
+                // The frame that still uses it is drawn after this returns.
+                self.finished_intro = self.intro.take();
                 resize(ui.ctx(), SIZE, true);
             }
             return;

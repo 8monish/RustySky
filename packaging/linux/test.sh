@@ -11,8 +11,10 @@ xvfb-run -a -s '-screen 0 1280x800x24' sh -eux -c '
     sleep 8
     import -window root "$1/started.png"
     rustysky daemon status || { rustysky daemon logs; exit 1; }
-    pgrep -f rustysky-settings
-    pkill -f rustysky-settings
+    # Linux keeps the first 15 letters of a process name. Matching the whole
+    # command line would find this script as well.
+    pgrep -x rustysky-settin
+    pkill -x rustysky-settin
     rustysky daemon stop
 ' sh "$screenshots"
 sudo apt-get remove -y rustysky

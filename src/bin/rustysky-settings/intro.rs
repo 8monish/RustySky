@@ -194,6 +194,16 @@ impl Intro {
         intro
     }
 
+    /// Free what `new` made on the graphics card.
+    pub fn destroy(&self, gl: &glow::Context) {
+        if let Some(sky) = &self.sky {
+            unsafe {
+                gl.delete_program(sky.program);
+                gl.delete_vertex_array(sky.vertices);
+            }
+        }
+    }
+
     fn enter(&mut self, scene: usize) {
         self.scene = scene;
         self.at = 0.;
