@@ -5,6 +5,10 @@ pub mod support;
 use std::{sync::Arc, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use futures::{
+    SinkExt, StreamExt,
+    channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
+};
 use rustysky::{
     control::{
         Action, ControlHandle, ExecutionMode, PauseCause, ResultMsg, SessionEvent, SessionState,
@@ -18,10 +22,6 @@ use rustysky::{
         Brain, BrainEvent, BrainInput, Ctx, ModelBundle, ModelCapabilities, ModelError,
         NoopDecider, ProfileConfig, Target, aggregate, brain, speech,
     },
-};
-use futures::{
-    SinkExt, StreamExt,
-    channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
 };
 use serde_json::{Value, json};
 use tokio::{

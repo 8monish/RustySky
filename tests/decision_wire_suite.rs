@@ -5,6 +5,8 @@ pub mod support;
 
 use std::{sync::Arc, time::Duration};
 
+use fixture::{ctx, observation, profile};
+use futures::{StreamExt, TryStreamExt, stream};
 use rustysky::{
     config::{AppConfig, EnvFileStore},
     control::{Action, Update},
@@ -15,8 +17,6 @@ use rustysky::{
         Verdict, VerifyFramesInput, decider,
     },
 };
-use fixture::{ctx, observation, profile};
-use futures::{StreamExt, TryStreamExt, stream};
 use serde_json::json;
 use tokio::{io::AsyncWriteExt, net::TcpListener, time::Instant};
 

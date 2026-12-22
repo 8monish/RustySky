@@ -3,6 +3,7 @@ mod protected;
 #[path = "control_support.rs"]
 pub mod support;
 
+use futures::{StreamExt, channel::mpsc, future::BoxFuture, stream::BoxStream};
 use rustysky::{
     control::*,
     desktop::*,
@@ -10,7 +11,6 @@ use rustysky::{
     overlay::{OverlayEvent, PillState},
     ui_copy::ERR_DRIFT_CANCELLED,
 };
-use futures::{StreamExt, channel::mpsc, future::BoxFuture, stream::BoxStream};
 use std::{
     sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,

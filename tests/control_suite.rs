@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use futures::{Stream, StreamExt, future::BoxFuture, stream::BoxStream};
 use rustysky::{
     audio::{AudioBackend, AudioError, Pcm},
     control::*,
@@ -23,7 +24,6 @@ use rustysky::{
     overlay::{HudCueKind, OverlayEvent, OverlayShape, PillState},
     ui_copy::ERR_DRIFT_CANCELLED,
 };
-use futures::{Stream, StreamExt, future::BoxFuture, stream::BoxStream};
 use tokio::sync::Semaphore;
 use tokio::time::{Instant, timeout};
 

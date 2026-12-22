@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use futures::{FutureExt, StreamExt};
 #[cfg(target_os = "linux")]
 use rustysky::desktop::DesktopBackend;
 use rustysky::{
@@ -17,7 +18,6 @@ use rustysky::{
     overlay::{self, PillState, Scene},
     recording::{self, RecordingErrorCode},
 };
-use futures::{FutureExt, StreamExt};
 use serde::Serialize;
 use tokio::{process::Command, time::timeout};
 use url::Url;

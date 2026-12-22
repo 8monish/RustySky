@@ -1,4 +1,5 @@
 use crossterm::event::KeyCode::{self, Backspace, Char, Down, End, Enter, Esc, Home, Up};
+use ratatui::{Terminal, backend::TestBackend};
 use rustysky::{
     config::{AppConfig, EnvFileStore, PROVIDER_KINDS, QwenRegion, RoleRoute},
     control::{
@@ -15,7 +16,6 @@ use rustysky::{
     telemetry::{HistoryRecord, UsageSummary, history::*},
     tui::*,
 };
-use ratatui::{Terminal, backend::TestBackend};
 use std::{fs, io};
 use unicode_width::UnicodeWidthStr;
 fn screen(term: &Terminal<TestBackend>) -> String {

@@ -2116,6 +2116,7 @@ rpc(id=req["id"],result={{"stopReason":"cancelled"}})
 
 #[tokio::test]
 async fn listening_replays_only_the_requested_timestamp_on_the_canvas() {
+    use futures::{future::BoxFuture, stream::BoxStream};
     use rustysky::{
         control::SessionState,
         overlay::{Overlay, OverlayError, OverlayEvent, PresentationSlot, Scene},
@@ -2126,7 +2127,6 @@ async fn listening_replays_only_the_requested_timestamp_on_the_canvas() {
             },
         },
     };
-    use futures::{future::BoxFuture, stream::BoxStream};
     use std::sync::Mutex;
     #[derive(Default)]
     struct Canvas {
@@ -2718,8 +2718,8 @@ time.sleep(30)
 
 #[tokio::test]
 async fn status_reports_live_voice_device_recovery_and_degraded_states() {
-    use rustysky::audio::{AudioBackend, AudioError, MockAudio, Pcm, VoiceDeviceState};
     use futures::{future::BoxFuture, stream::BoxStream};
+    use rustysky::audio::{AudioBackend, AudioError, MockAudio, Pcm, VoiceDeviceState};
     use std::sync::Mutex;
 
     struct StatefulAudio {

@@ -1,4 +1,8 @@
 //! End-to-end DashScope wire tests over loopback.
+use futures::{
+    SinkExt, StreamExt,
+    channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
+};
 use rustysky::{
     control::{Action, BlockOutcome, ExecutionMode, PointingCue, ResultMsg, Update},
     desktop::{NormPoint, Observation, Rect},
@@ -7,10 +11,6 @@ use rustysky::{
         Brain, BrainEvent, BrainInput, BudgetGuard, Ctx, ModelError, ProfileConfig,
         brain::{self, EpochRotation, PromptEpoch, history::EpochRotationReason},
     },
-};
-use futures::{
-    SinkExt, StreamExt,
-    channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
 };
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};

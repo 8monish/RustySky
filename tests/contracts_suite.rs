@@ -4,6 +4,7 @@ pub mod support;
 use std::sync::Arc;
 use support::{Harness, envelope};
 
+use futures::channel::mpsc::UnboundedSender;
 use rustysky::{
     config::{AppConfig, ProviderConfig, RoleRoute, SecretValue},
     control::{Action, ActionBlock, ActionBlockStep, ControlValidation, Update},
@@ -13,7 +14,6 @@ use rustysky::{
     overlay::OverlayShape,
     telemetry::HistoryRecord,
 };
-use futures::channel::mpsc::UnboundedSender;
 use serde_json::json;
 
 #[cfg(all(target_os = "linux", feature = "wayland"))]
@@ -25,8 +25,8 @@ mod physical;
 #[cfg(all(target_os = "linux", feature = "wayland"))]
 #[tokio::test]
 async fn unavailable_evdev_stream_never_attests_input() {
-    use rustysky::desktop::{DesktopError, InterventionSource};
     use futures::StreamExt;
+    use rustysky::desktop::{DesktopError, InterventionSource};
     assert_eq!(
         serde_json::to_value(InterventionSource::Evdev).unwrap(),
         "Evdev"
@@ -1864,6 +1864,7 @@ async fn client_observe_cannot_change_or_supply_the_dialogue_frame() {
 
 #[tokio::test]
 async fn overlay_transports_numbered_vectors_and_one_exclusive_trusted_card() {
+    use futures::StreamExt;
     use rustysky::{
         daemon::{AgentPermissionDecision, AgentPermissionRequest, JobRef},
         desktop::Rect,
@@ -1872,7 +1873,6 @@ async fn overlay_transports_numbered_vectors_and_one_exclusive_trusted_card() {
             OverlayEvent, PillState, ReviewPrompt, Scene, TrustedPresentation,
         },
     };
-    use futures::StreamExt;
     let overlay = FakeOverlay::new();
     let scene = Scene {
         revision: 1,

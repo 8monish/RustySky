@@ -6,9 +6,9 @@ pub mod support;
 #[path = "fixtures/xvfb.rs"]
 mod xvfb;
 
-use rustysky::{control::*, desktop::*, models::*, overlay::*, ui_copy::ERR_DRIFT_CANCELLED};
 use fixture::ws;
 use futures::{FutureExt, StreamExt, TryStreamExt, future::pending, poll, stream};
+use rustysky::{control::*, desktop::*, models::*, overlay::*, ui_copy::ERR_DRIFT_CANCELLED};
 use serde_json::json;
 use std::{
     sync::{

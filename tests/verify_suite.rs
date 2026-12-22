@@ -4,6 +4,11 @@ pub mod fixture;
 #[path = "control_support.rs"]
 pub mod support;
 
+use futures::{
+    FutureExt, StreamExt,
+    future::BoxFuture,
+    stream::{self, BoxStream},
+};
 use rustysky::{
     bench,
     desktop::{
@@ -15,11 +20,6 @@ use rustysky::{
         ModelError, NoopDecider, OsPredicate, Output, Pcm, Speech, SpeechEvent, Verdict, motor,
         verify,
     },
-};
-use futures::{
-    FutureExt, StreamExt,
-    future::BoxFuture,
-    stream::{self, BoxStream},
 };
 use std::{
     path::Path,

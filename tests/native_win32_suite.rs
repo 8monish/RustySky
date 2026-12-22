@@ -105,11 +105,11 @@ fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
 
 #[tokio::test(start_paused = true)]
 async fn cropped_mixed_dpi_actions_land_on_the_observed_monitor_after_sendinput_scaling() {
+    use futures::{StreamExt, poll};
     use rustysky::desktop::{
         CaptureRequest, DesktopBackend, FakeDesktop, InputKind, MonitorInfo, MouseButton,
         NormPoint, Primitive,
     };
-    use futures::{StreamExt, poll};
     use tokio_util::sync::CancellationToken;
 
     let d = FakeDesktop::with_monitors(vec![
@@ -273,8 +273,8 @@ fn explorer_restart_republishes_registration_and_menu_uses_latest_locale() {
 
 #[test]
 fn tray_recording_entry_tracks_the_acknowledged_snapshot() {
-    use rustysky::recording::RecordingState::*;
     use overlay::PanelAction::*;
+    use rustysky::recording::RecordingState::*;
     let mut panel = overlay::panel::QuickPanel::default();
     panel.settings.locale = i18n::Locale::Ru;
     let catalog = i18n::I18nCatalog::new(panel.settings.locale);

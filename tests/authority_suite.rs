@@ -9,6 +9,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures::{
+    StreamExt,
+    future::BoxFuture,
+    stream::{self, BoxStream},
+};
 use rustysky::{
     config::{AppConfig, EnvFileStore, MemoryStore},
     control::*,
@@ -23,11 +28,6 @@ use rustysky::{
         TelemetryEvent, TelemetrySink,
         history::{HistoryAction, HistoryDescriptor, HistoryDisposition},
     },
-};
-use futures::{
-    StreamExt,
-    future::BoxFuture,
-    stream::{self, BoxStream},
 };
 use support::{Harness, config, envelope, query_click};
 use tokio::{sync::mpsc, time::timeout};

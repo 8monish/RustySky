@@ -6,6 +6,13 @@ use std::sync::{
 };
 use std::time::Duration;
 
+use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use futures::{
+    StreamExt,
+    future::BoxFuture,
+    stream::{self, BoxStream},
+};
+use image::RgbaImage;
 use rustysky::{
     audio::{AudioBackend, AudioError},
     control::{
@@ -15,13 +22,6 @@ use rustysky::{
     models::*,
     overlay::*,
 };
-use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-use futures::{
-    StreamExt,
-    future::BoxFuture,
-    stream::{self, BoxStream},
-};
-use image::RgbaImage;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 

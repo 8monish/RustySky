@@ -4,6 +4,7 @@ mod grounder;
 
 use std::{process::Command, time::Duration};
 
+use futures::{StreamExt, TryStreamExt, stream};
 use rustysky::{
     control::{Action, ResultMsg, Timings, Update},
     desktop::Receipt,
@@ -12,7 +13,6 @@ use rustysky::{
         routing::{RoutingConfig, build_models},
     },
 };
-use futures::{StreamExt, TryStreamExt, stream};
 use tokio::time::Instant;
 
 fn context() -> Ctx {

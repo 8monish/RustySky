@@ -1,12 +1,12 @@
 use std::time::Duration;
 
+use futures::{StreamExt, poll};
 use rustysky::{
     audio::{AudioBackend, MockAudio},
     desktop::*,
     overlay::*,
     ui_copy::*,
 };
-use futures::{StreamExt, poll};
 use tokio::time::{Instant, timeout};
 use tokio_util::sync::CancellationToken;
 

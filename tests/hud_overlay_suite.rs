@@ -6,12 +6,12 @@ mod xvfb;
 
 use std::{sync::Arc, time::Duration};
 
+use futures::future::BoxFuture;
 use rustysky::{control::*, desktop::*, models::*, overlay::*};
 use rustysky::{
     i18n::Locale,
     recording::{RecordingErrorCode, RecordingState, RecordingStatus},
 };
-use futures::future::BoxFuture;
 use support::{Harness, Recorder, envelope, query_click as click};
 
 async fn until(mut done: impl FnMut() -> bool) {
@@ -858,8 +858,8 @@ async fn dry_run_draws_distinct_numbered_badges_and_a_label_without_confirm() {
 
 #[tokio::test]
 async fn agent_permission_paints_only_offered_actions_and_dismisses_cleanly() {
-    use rustysky::daemon::{AgentPermissionDecision, AgentPermissionRequest, JobRef};
     use futures::{FutureExt, StreamExt};
+    use rustysky::daemon::{AgentPermissionDecision, AgentPermissionRequest, JobRef};
     let hud = FakeOverlay::new();
     let mut events = hud.events();
     let scene = Scene {
@@ -979,8 +979,8 @@ fn companion_scene(pill: PillState) -> Scene {
 
 #[tokio::test(start_paused = true)]
 async fn overlay_companion_opens_without_resume_and_yields_to_trusted_cards() {
-    use rustysky::{config::HudStyle, tray::TrayAvailability};
     use futures::{FutureExt, StreamExt};
+    use rustysky::{config::HudStyle, tray::TrayAvailability};
     let overlay = FakeOverlay::with_options(HudOptions {
         style: HudStyle::Companion,
         ..Default::default()
@@ -1211,8 +1211,8 @@ async fn overlay_localized_decision_regions_scale_with_the_display() {
 
 #[tokio::test]
 async fn pill_gestures_toggle_once_or_snap_and_keep_the_acknowledged_anchor() {
-    use rustysky::config::HudAnchor;
     use futures::{FutureExt, StreamExt};
+    use rustysky::config::HudAnchor;
     let hud = FakeOverlay::with_options(HudOptions {
         scale: Some(1.5),
         ..Default::default()
@@ -1270,8 +1270,8 @@ async fn pill_gestures_toggle_once_or_snap_and_keep_the_acknowledged_anchor() {
 
 #[tokio::test]
 async fn pill_stop_stays_live_at_all_six_fractional_scale_docks() {
-    use rustysky::config::HudAnchor::*;
     use futures::{FutureExt, StreamExt};
+    use rustysky::config::HudAnchor::*;
     let hud = FakeOverlay::with_options(HudOptions {
         scale: Some(1.5),
         ..Default::default()
@@ -1317,8 +1317,8 @@ async fn pill_stop_stays_live_at_all_six_fractional_scale_docks() {
 
 #[tokio::test]
 async fn pill_cancellation_stop_and_acp_takeover_discard_the_pending_release() {
-    use rustysky::daemon::{AgentPermissionDecision, AgentPermissionRequest, JobRef};
     use futures::{FutureExt, StreamExt};
+    use rustysky::daemon::{AgentPermissionDecision, AgentPermissionRequest, JobRef};
     let hud = FakeOverlay::new();
     let mut actions = hud.panel_actions();
     let mut events = hud.events();
@@ -1392,8 +1392,8 @@ async fn pill_cancellation_stop_and_acp_takeover_discard_the_pending_release() {
 
 #[tokio::test]
 async fn live_pill_reflows_in_place_and_body_opens_without_editing() {
-    use rustysky::i18n::Locale;
     use futures::{FutureExt, StreamExt};
+    use rustysky::i18n::Locale;
     let hud = FakeOverlay::new();
     let mut events = hud.events();
     hud.present_hud(companion_scene(PillState::Listening), HudContext::default())
@@ -1733,9 +1733,9 @@ async fn recording_row_dispatches_one_explicit_action_and_wraps_localized_errors
 
 #[tokio::test]
 async fn pill_and_tray_navigate_the_same_picker_and_dispatch_one_exact_trace() {
-    use rustysky::i18n::Locale;
     use futures::{FutureExt, StreamExt};
     use panel::PanelTarget::{Action, Language};
+    use rustysky::i18n::Locale;
     let hud = FakeOverlay::new();
     let mut actions = hud.panel_actions();
     let id = uuid::Uuid::new_v4();

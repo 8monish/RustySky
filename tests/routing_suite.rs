@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
+use futures::{SinkExt, StreamExt, TryStreamExt, stream};
 use rustysky::{
     desktop::{NormPoint, Observation, Rect},
     models::{
@@ -9,7 +10,6 @@ use rustysky::{
     },
     ui_copy::ERR_MISSING_ENV,
 };
-use futures::{SinkExt, StreamExt, TryStreamExt, stream};
 use serde_json::Value;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},

@@ -1,13 +1,13 @@
 #[path = "control_support.rs"]
 pub mod support;
 
+use futures::{future::BoxFuture, stream::BoxStream};
 use rustysky::{
     control::*,
     desktop::*,
     models::{BrainEvent, BrainInput, ModelBundle, NoopDecider, brain::MotorMode},
     overlay::HudPresentation,
 };
-use futures::{future::BoxFuture, stream::BoxStream};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use support::{Harness, config, envelope};
@@ -570,6 +570,7 @@ async fn brain_can_cancel_block_using_starting_observation_after_step_one() {
 
 mod still {
     use super::*;
+    use futures::channel::mpsc::UnboundedSender;
     use rustysky::{
         i18n::MsgKey,
         overlay::{
@@ -577,7 +578,6 @@ mod still {
             PresentationSlot, ReviewAction, Scene,
         },
     };
-    use futures::channel::mpsc::UnboundedSender;
     use std::{path::Path, time::Duration};
     use tokio::{
         sync::{mpsc, oneshot},

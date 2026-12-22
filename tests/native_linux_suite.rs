@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", feature = "wayland"))]
 
-use rustysky::desktop;
 use futures::StreamExt;
+use rustysky::desktop;
 use std::{
     io::{Read, Write},
     os::unix::net::{UnixListener, UnixStream},

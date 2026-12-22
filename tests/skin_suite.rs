@@ -1,7 +1,7 @@
+use image::{Rgba, RgbaImage};
 use rustysky::overlay::companion::{
     CompanionState::*, SkinCatalog, SkinFrame, SkinId, SkinLoadOutcome,
 };
-use image::{Rgba, RgbaImage};
 use std::{fs, path::Path};
 use tempfile::TempDir;
 

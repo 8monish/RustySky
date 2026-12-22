@@ -11,6 +11,8 @@ use std::{
     time::{Duration, Instant as WallInstant},
 };
 
+use futures::StreamExt;
+use image::RgbaImage;
 use rustysky::{
     audio::{AudioBackend, MockAudio, PlaybackPosition},
     config::{MemoryProfileId, MemoryStore, UplinkKind},
@@ -37,8 +39,6 @@ use rustysky::{
     },
     telemetry::quote_micro_usd,
 };
-use futures::StreamExt;
-use image::RgbaImage;
 use serde_json::{Value, json};
 use support::{Harness, config, envelope, query_click};
 use tokio::time::{Instant, timeout};
