@@ -29,7 +29,13 @@ Start-Sleep 6
 Save-Screen 'started'
 & "$folder\rustysky.exe" daemon status
 if ($LASTEXITCODE) { throw 'It did not start from the Start menu' }
-if (-not (Get-Process rustysky-settings -ErrorAction Ignore)) { throw 'The introduction did not open' }
+# Machines without graphics support get the terminal console instead.
+if (-not (Get-Process rustysky-settings -ErrorAction Ignore)) {
+    $console = Get-CimInstance Win32_Process -Filter "Name='rustysky.exe'" |
+        Where-Object CommandLine -Match ' ui$'
+    if (-not $console) { throw 'Neither the introduction nor the console opened' }
+    Write-Output 'This machine opened the console instead of the window'
+}
 
 Invoke-Setup (Resolve-Path $Setup).Path ($quiet + '/LOG=upgrade.log')
 if (Get-Process rustysky -ErrorAction Ignore) { throw 'The old version is still running' }

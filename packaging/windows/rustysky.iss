@@ -55,8 +55,9 @@ begin
   Engine := ExpandConstant('{app}\rustysky.exe');
   if FileExists(Engine) then
     Exec(Engine, 'daemon stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/im rustysky-settings.exe', '', SW_HIDE,
-    ewWaitUntilTerminated, Code);
+  // The settings window, consoles, and copies that other AI apps started.
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im rustysky-settings.exe /im rustysky.exe', '',
+    SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

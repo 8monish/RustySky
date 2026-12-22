@@ -977,7 +977,8 @@ pub fn spawn_settings(config_path: &std::path::Path) -> bool {
     }
 }
 
-fn spawn_console(exe: &std::path::Path, config_path: &std::path::Path) -> bool {
+/// Open the terminal console, where the same settings can be changed.
+pub fn spawn_console(exe: &std::path::Path, config_path: &std::path::Path) -> bool {
     use std::process::{Command, Stdio};
     let mut ui_args: Vec<std::ffi::OsString> = Vec::new();
     if config_path.exists() {

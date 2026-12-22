@@ -946,6 +946,7 @@ fn main() -> ExitCode {
         centered: true,
         ..Default::default()
     };
+    let config = path.clone();
     let run = eframe::run_native(
         "rustysky-settings",
         options,
@@ -953,7 +954,15 @@ fn main() -> ExitCode {
     );
     if let Err(error) = run {
         eprintln!("{error}");
-        return ExitCode::FAILURE;
+        // Virtual machines and remote sessions can lack the graphics support
+        // that a window needs.
+        let console = std::env::current_exe().is_ok_and(|exe| {
+            let main = exe.with_file_name(format!("rustysky{}", std::env::consts::EXE_SUFFIX));
+            rustysky::daemon::spawn_console(&main, &config)
+        });
+        if !console {
+            return ExitCode::FAILURE;
+        }
     }
     ExitCode::SUCCESS
 }
