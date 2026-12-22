@@ -1,6 +1,6 @@
 # Architecture and Extension Guide
 
-RustySky `v0.4.2` organizes the codebase into clear, decoupled layers so new models, desktop environments, and agent integrations plug into existing interfaces instead of patching across unrelated modules.
+RustySky organizes the codebase into clear, decoupled layers so new models, desktop environments, and agent integrations plug into existing interfaces instead of patching across unrelated modules.
 
 ## System overview
 

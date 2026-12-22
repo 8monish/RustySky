@@ -18,3 +18,5 @@ __pycache__/
 # OS metadata
 .DS_Store
 Thumbs.db
+# PowerShell started from here can leave its module cache behind.
+/Microsoft/

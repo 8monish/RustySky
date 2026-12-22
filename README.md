@@ -13,7 +13,27 @@ RustySky is not affiliated with OpenAI. It is built on [DeskDive](https://github
 
 ## Get started
 
-RustySky is built from source. You need [Rust](https://rustup.rs) 1.95 or newer.
+| | Installer | Without installing |
+| --- | --- | --- |
+| **Windows** 10 and 11 | [Setup](https://github.com/8monish/RustySky/releases/latest/download/RustySky-windows-x64-setup.exe) | [zip](https://github.com/8monish/RustySky/releases/latest/download/rustysky-x86_64-pc-windows-msvc.zip) |
+| **macOS** 11 or newer | [Apple silicon](https://github.com/8monish/RustySky/releases/latest/download/RustySky-macos-apple-silicon.dmg), [Intel](https://github.com/8monish/RustySky/releases/latest/download/RustySky-macos-intel.dmg) | [Apple silicon](https://github.com/8monish/RustySky/releases/latest/download/rustysky-aarch64-apple-darwin.tar.gz), [Intel](https://github.com/8monish/RustySky/releases/latest/download/rustysky-x86_64-apple-darwin.tar.gz) |
+| **Debian and Ubuntu** | [x86-64](https://github.com/8monish/RustySky/releases/latest/download/RustySky-linux-x86_64.deb), [ARM](https://github.com/8monish/RustySky/releases/latest/download/RustySky-linux-aarch64.deb) | [x86-64](https://github.com/8monish/RustySky/releases/latest/download/rustysky-x86_64-unknown-linux-gnu.tar.gz), [ARM](https://github.com/8monish/RustySky/releases/latest/download/rustysky-aarch64-unknown-linux-gnu.tar.gz) |
+| **Fedora and openSUSE** | [x86-64](https://github.com/8monish/RustySky/releases/latest/download/RustySky-linux-x86_64.rpm), [ARM](https://github.com/8monish/RustySky/releases/latest/download/RustySky-linux-aarch64.rpm) | the same archives |
+
+The downloads are not signed with a paid developer certificate, so your system asks before the first start:
+
+- **Windows:** choose **More info**, then **Run anyway**.
+- **macOS:** open RustySky once, then allow it under **System Settings > Privacy & Security > Open Anyway**. It also needs **Screen Recording** and **Accessibility** there to see and control the screen.
+
+`SHA256SUMS` on the [release page](https://github.com/8monish/RustySky/releases/latest) lists the checksum of every file.
+
+The first start plays a short introduction and then opens settings. Pick a provider, press **Find** to list its models, choose one that can see images, and save.
+
+![The introduction](docs/images/introduction.png)
+
+### Build it yourself
+
+You need [Rust](https://rustup.rs) 1.95 or newer.
 
 ```sh
 git clone https://github.com/8monish/rustysky
@@ -28,7 +48,7 @@ rustup toolchain install stable-x86_64-pc-windows-gnu
 cargo +stable-x86_64-pc-windows-gnu build --release
 ```
 
-Then open `target/release/rustysky-app`. Settings appear on the first start. Pick a provider, press **Find** to list its models, choose one that can see images, and save.
+Then open `target/release/rustysky-app`.
 
 | Program | What it is |
 | --- | --- |
@@ -92,7 +112,7 @@ These come from a few runs against a stand-in model on the same computer, so the
 
 ## Platforms
 
-The Sky bar and settings window are developed and tested on Windows 11. The engine also has Linux and macOS backends from DeskDive. RustySky's own changes have not been tested there, and the global shortcut is Windows only for now.
+RustySky is developed and used on Windows 11. For Linux and macOS, every release is built, tested, installed and started automatically on GitHub's machines, but it has not been used by hand there, so expect rough edges. The global shortcut is Windows only for now. Linux needs glibc 2.35 or newer, such as Ubuntu 22.04 or Debian 12.
 
 ## More
 

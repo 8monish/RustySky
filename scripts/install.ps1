@@ -33,17 +33,19 @@ try {
 
     $unpacked = Join-Path $stage 'unpacked'
     Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
-    $files = @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Filter 'rustysky.exe')
-    if ($files.Count -ne 1 -or $files[0].Length -eq 0) {
-        throw "Expected one rustysky.exe in $asset."
+    foreach ($program in 'rustysky-app.exe', 'rustysky-settings.exe', 'rustysky.exe') {
+        $files = @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Filter $program)
+        if ($files.Count -ne 1 -or $files[0].Length -eq 0) {
+            throw "Expected one $program in $asset."
+        }
+        $destination = Join-Path $bin $program
+        if ([IO.File]::Exists($destination)) {
+            [IO.File]::Replace($files[0].FullName, $destination, (Join-Path $stage "previous-$program"))
+        } else {
+            [IO.File]::Move($files[0].FullName, $destination)
+        }
+        Write-Output "Installed $destination"
     }
-    $destination = Join-Path $bin 'rustysky.exe'
-    if ([IO.File]::Exists($destination)) {
-        [IO.File]::Replace($files[0].FullName, $destination, (Join-Path $stage 'previous.exe'))
-    } else {
-        [IO.File]::Move($files[0].FullName, $destination)
-    }
-    Write-Output "Installed $destination"
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }
@@ -52,4 +54,5 @@ if (($userPath -split ';') -notcontains $bin) {
     Write-Warning 'The install directory is not on your user PATH. For this session, run:'
     Write-Output ('$env:Path = ''' + $bin.Replace("'", "''") + ';'' + $env:Path')
 }
-Write-Output 'Next step: rustysky doctor'
+Write-Output 'Start it with: rustysky-app'
+Write-Output 'Check it with: rustysky doctor'

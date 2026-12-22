@@ -71,11 +71,15 @@ if fetch "$asset"; then
     fi
     [ "${actual%% *}" = "$expected" ] || fail "SHA256 mismatch for $asset."
     printf 'SHA256 verified: %s\n' "$asset"
-    # Extract only the binary, whether at the root or in a release directory.
+    # Extract only the programs, whether at the root or in a release directory.
     tar -tzf "$stage/$asset" >"$stage/contents"
-    entry=$(awk -F/ '$NF == "rustysky" { n++; file=$0 } END { if (n != 1) exit 1; print file }' "$stage/contents") ||
-        fail "Expected one rustysky executable in $asset."
-    tar -xOzf "$stage/$asset" -- "$entry" >"$stage/rustysky"
+    for program in rustysky rustysky-app rustysky-settings; do
+        entry=$(awk -F/ -v name="$program" '$NF == name { n++; file=$0 } END { if (n > 1) exit 1; print file }' "$stage/contents") ||
+            fail "Expected one $program executable in $asset."
+        [ -n "$entry" ] || continue
+        tar -xOzf "$stage/$asset" -- "$entry" >"$stage/$program"
+    done
+    [ -e "$stage/rustysky" ] || fail "Expected one rustysky executable in $asset."
 else
     status=$?
     [ "$status" = 44 ] || fail "Could not download $asset."
@@ -86,13 +90,16 @@ else
     set -- install --locked --git "$repo" --root "$stage/build"
     if [ "$version" != latest ]; then set -- "$@" --tag "$version"; fi
     cargo "$@"
-    mv "$stage/build/bin/rustysky" "$stage/rustysky"
+    mv "$stage/build/bin/"* "$stage/"
 fi
 
 [ -s "$stage/rustysky" ] || fail 'The downloaded executable is empty.'
-chmod 755 "$stage/rustysky"
-mv -f "$stage/rustysky" "$bin/rustysky"
-printf 'Installed %s/rustysky\n' "$bin"
+for program in rustysky-app rustysky-settings rustysky; do
+    [ -s "$stage/$program" ] || continue
+    chmod 755 "$stage/$program"
+    mv -f "$stage/$program" "$bin/$program"
+    printf 'Installed %s/%s\n' "$bin" "$program"
+done
 case ":${PATH:-}:" in
     *":$bin:"*) ;;
     *)
@@ -100,4 +107,4 @@ case ":${PATH:-}:" in
         printf "Install directory is not on PATH. Run:\nexport PATH='%s':\$PATH\n" "$quoted" >&2
         ;;
 esac
-printf 'Next step: rustysky doctor\n'
+printf 'Start it with: rustysky-app\nCheck it with: rustysky doctor\n'

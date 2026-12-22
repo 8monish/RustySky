@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=RustySky
+Comment=An AI that sees your screen and works your computer for you
+Exec=rustysky-app
+Icon=rustysky
+Categories=Utility;
+Keywords=AI;assistant;automation;voice;
+StartupNotify=false

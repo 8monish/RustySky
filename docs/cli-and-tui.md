@@ -1,6 +1,6 @@
 # CLI, TUI Console, MCP, and Local ACP Guide
 
-RustySky `v0.4.2` gives you three interchangeable ways to work: an interactive terminal console (`rustysky ui`), 19 scriptable CLI subcommands (all supporting `--json`), and native MCP / local ACP integrations.
+RustySky gives you three interchangeable ways to work: an interactive terminal console (`rustysky ui`), 19 scriptable CLI subcommands (all supporting `--json`), and native MCP / local ACP integrations.
 
 ## 1. Terminal console (`rustysky ui`)
 

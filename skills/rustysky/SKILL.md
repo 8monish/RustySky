@@ -1,6 +1,6 @@
 ---
 name: rustysky
-description: Build and install RustySky v0.4.2 from source, run readiness checks with doctor --json, connect MCP tools into Claude Code, Codex, OpenCode, Cursor, or Antigravity after user confirmation, and configure model providers without modifying existing host settings.
+description: Install RustySky, run readiness checks with doctor --json, connect MCP tools into Claude Code, Codex, OpenCode, Cursor, or Antigravity after user confirmation, and configure model providers without modifying existing host settings.
 ---
 
 # RustySky Setup and Integration
@@ -9,20 +9,23 @@ Install the `rustysky` runtime, verify host readiness with `rustysky doctor --js
 
 ## 1. Install the binary
 
-Ask the user for confirmation before installing. There are no prebuilt downloads yet, so build from source with Rust 1.95 or newer:
+Ask the user for confirmation before installing. The scripts verify the checksum of the latest release and install it for the current user:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/8monish/RustySky/main/scripts/install.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/8monish/RustySky/main/scripts/install.ps1 | iex
+```
+
+Installers for each system are on the [release page](https://github.com/8monish/RustySky/releases/latest). To build from source instead, use Rust 1.95 or newer:
 
 ```sh
 cargo install --locked --git https://github.com/8monish/rustysky
 ```
 
-Add `--features wayland` on Linux if needed. On Windows without the Visual Studio C++ tools, install the GNU toolchain first and use it for the build:
-
-```powershell
-rustup toolchain install stable-x86_64-pc-windows-gnu
-cargo +stable-x86_64-pc-windows-gnu install --locked --git https://github.com/8monish/rustysky
-```
-
-This installs `rustysky`, `rustysky-app` and `rustysky-settings` into `~/.cargo/bin`, which must be on `PATH`. On KDE Plasma Wayland, run `rustysky register` once so KWin authorizes `ScreenShot2`.
+This installs `rustysky`, `rustysky-app` and `rustysky-settings` into one folder, which must be on `PATH`. On KDE Plasma Wayland, run `rustysky register` once so KWin authorizes `ScreenShot2`.
 
 ## 2. Check readiness
 

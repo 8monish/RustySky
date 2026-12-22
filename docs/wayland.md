@@ -4,7 +4,7 @@ On Linux, RustySky detects your display server automatically and verifies that i
 
 ## Wayland is now built into official Linux releases
 
-Starting with `v0.4.0`, both Linux release archives (`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, `GLIBC 2.39` baseline on Ubuntu 24.04) are compiled with `--features wayland`. If building from source, pass the feature flag explicitly:
+All Linux release files (x86-64 and ARM, glibc 2.35 or newer) are compiled with `--features wayland`. If building from source, pass the feature flag explicitly:
 
 ```sh
 cargo install --locked --features wayland --git https://github.com/8monish/rustysky

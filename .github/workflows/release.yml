@@ -1,210 +1,172 @@
+# Builds, installs and starts every package. A version tag also publishes them.
+# Run it by hand to test the packages without publishing.
 name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      signing_policy:
-        description: SignPath signing policy for a Windows test-signing run (does not publish a Release)
-        type: choice
-        default: test-signing
-        options:
-          - test-signing
 
 permissions:
   contents: read
-  actions: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   build:
-    name: Build ${{ matrix.target }}
-    if: github.event_name == 'push'
+    name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Pin Linux runners: the build host's glibc is the oldest glibc the binary runs on.
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            features: --features wayland
-            archive: rustysky-x86_64-unknown-linux-gnu.tar.gz
-            bin: rustysky
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            features: --features wayland
-            archive: rustysky-aarch64-unknown-linux-gnu.tar.gz
-            bin: rustysky
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
           - os: macos-latest
             target: aarch64-apple-darwin
-            archive: rustysky-aarch64-apple-darwin.tar.gz
-            bin: rustysky
+            name: apple-silicon
           - os: macos-latest
             target: x86_64-apple-darwin
-            archive: rustysky-x86_64-apple-darwin.tar.gz
-            bin: rustysky
-
+            name: intel
+          # The oldest runner, because programs need at least the C library
+          # version of the system they were built on.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            features: --features wayland
+            name: x86_64
+            deb: amd64
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            features: --features wayland
+            name: aarch64
+            deb: arm64
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      PROGRAMS: target/${{ matrix.target }}/release
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-
-      - name: Match the macOS deployment target for Rust and Objective-C
-        if: runner.os == 'macOS'
-        run: echo "MACOSX_DEPLOYMENT_TARGET=11.0" >> "$GITHUB_ENV"
-
-      - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }} ${{ matrix.features }}
-
-      - name: Package Unix archive
+      - name: Read the version
         run: |
-          mkdir -p dist
-          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.bin }}"
-          tar -czf "${{ matrix.archive }}" LICENSE-MIT LICENSE-APACHE NOTICE THIRD_PARTY_LICENSES -C dist "${{ matrix.bin }}"
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version' | tr -d '\r')
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+          mkdir -p dist screenshots
 
+      - run: cargo build --release --locked --target ${{ matrix.target }} ${{ matrix.features }}
+
+      - name: Make the archive
+        if: runner.os != 'Windows'
+        run: |
+          tar -czf "dist/rustysky-${{ matrix.target }}.tar.gz" \
+            LICENSE-MIT LICENSE-APACHE NOTICE THIRD_PARTY_LICENSES \
+            -C "$PROGRAMS" rustysky rustysky-app rustysky-settings
+
+      - name: Make the archive and the installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $programs = 'rustysky', 'rustysky-app', 'rustysky-settings' | ForEach-Object { "$env:PROGRAMS/$_.exe" }
+          foreach ($program in $programs) {
+            $info = (Get-Item $program).VersionInfo
+            if ($info.ProductVersion -ne "$env:VERSION.0" -or $info.OriginalFilename -ne (Split-Path $program -Leaf)) {
+              throw "Wrong version details in ${program}: $info"
+            }
+          }
+          Compress-Archive -DestinationPath dist/rustysky-${{ matrix.target }}.zip -Path ($programs +
+            'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'THIRD_PARTY_LICENSES')
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DVersion=$env:VERSION `
+            "/DPrograms=$((Resolve-Path $env:PROGRAMS).Path)" packaging\windows\rustysky.iss
+          if ($LASTEXITCODE) { throw 'The installer was not built' }
+
+      - name: Install, start, upgrade and remove it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/windows/test.ps1 dist/RustySky-windows-x64-setup.exe $env:VERSION screenshots
+
+      - name: Make the disk image
+        if: runner.os == 'macOS'
+        run: sh packaging/macos/dmg.sh "$VERSION" "$PROGRAMS" "dist/RustySky-macos-${{ matrix.name }}.dmg"
+
+      - name: Install and start it
+        if: runner.os == 'macOS'
+        run: sh packaging/macos/test.sh "dist/RustySky-macos-${{ matrix.name }}.dmg" "$VERSION" screenshots
+
+      - name: Make the packages
+        if: runner.os == 'Linux'
+        env:
+          ARCH: ${{ matrix.deb }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick xvfb xauth x11-utils xdotool
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          mkdir dist/programs
+          cp "$PROGRAMS"/rustysky "$PROGRAMS"/rustysky-app "$PROGRAMS"/rustysky-settings dist/programs/
+          convert packaging/icons/rustysky.png -resize 512x512 dist/rustysky-512.png
+          for format in deb rpm; do
+            "$(go env GOPATH)/bin/nfpm" package -f packaging/linux/nfpm.yaml -p "$format" \
+              -t "dist/RustySky-linux-${{ matrix.name }}.$format"
+          done
+          rm -r dist/programs dist/rustysky-512.png
+
+      - name: Install and start them
+        if: runner.os == 'Linux'
+        run: |
+          sh packaging/linux/test.sh "dist/RustySky-linux-${{ matrix.name }}.deb" "$VERSION" screenshots
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -euc '
+            dnf install -y -q "/dist/RustySky-linux-${{ matrix.name }}.rpm"
+            rustysky --version | grep -Fx "rustysky $1"
+            ! ldd /usr/bin/rustysky /usr/bin/rustysky-settings | grep "not found"
+          ' sh "$VERSION"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.target }}
+          path: screenshots
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.target }}
-          path: ${{ matrix.archive }}
-
-  build-windows:
-    name: Build x86_64-pc-windows-msvc
-    runs-on: windows-latest
-    permissions:
-      contents: read
-      actions: read
-    env:
-      SIGNPATH_POLICY: ${{ github.event_name == 'workflow_dispatch' && inputs.signing_policy || 'release-signing' }}
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      # No build cache on the Windows signing job for clean reproducible origin-verified builds.
-      - name: Build release binary
-        run: cargo build --release --locked --target x86_64-pc-windows-msvc
-
-      - name: Verify embedded Windows PE version metadata
-        id: version
-        shell: pwsh
-        run: |
-          $meta = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
-          $pkgVersion = ($meta.packages | Where-Object { $_.name -eq "rustysky" }).version
-          if ($pkgVersion -notmatch '^\d+\.\d+\.\d+$') {
-            throw "Unexpected package version: $pkgVersion"
-          }
-          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -ne "v$pkgVersion") {
-            throw "Tag $env:GITHUB_REF_NAME does not match Cargo.toml version v$pkgVersion"
-          }
-          $winVersion = "$pkgVersion.0"
-          $vi = (Get-Item "target/x86_64-pc-windows-msvc/release/rustysky.exe").VersionInfo
-          Write-Host "PE metadata: ProductName='$($vi.ProductName)' OriginalFilename='$($vi.OriginalFilename)' ProductVersion='$($vi.ProductVersion)' FileVersion='$($vi.FileVersion)'"
-          if ($vi.ProductName -ne "RustySky") { throw "Unexpected ProductName: $($vi.ProductName)" }
-          if ($vi.OriginalFilename -ne "rustysky.exe") { throw "Unexpected OriginalFilename: $($vi.OriginalFilename)" }
-          if ($vi.ProductVersion -ne $winVersion) { throw "Unexpected ProductVersion: $($vi.ProductVersion) (expected $winVersion)" }
-          if ($vi.FileVersion -ne $winVersion) { throw "Unexpected FileVersion: $($vi.FileVersion) (expected $winVersion)" }
-          "win_version=$winVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-
-      - name: Upload unsigned Windows binary for SignPath
-        id: upload-unsigned
-        uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-x86_64-pc-windows-msvc
-          path: target/x86_64-pc-windows-msvc/release/rustysky.exe
+          path: dist
           if-no-files-found: error
-          retention-days: 1
-
-      - name: Sign Windows binary with SignPath
-        id: signpath
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: "6767de92-cf42-42d3-863a-b35697fd0e1c"
-          project-slug: "RustySky"
-          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
-          artifact-configuration-slug: "initial"
-          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 1800
-          output-artifact-directory: signed
-          parameters: |
-            version: "${{ steps.version.outputs.win_version }}"
-
-      - name: Verify Authenticode signature
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "signed/rustysky.exe")) {
-            throw "Signed binary missing: signed/rustysky.exe"
-          }
-          $sig = Get-AuthenticodeSignature -FilePath "signed/rustysky.exe"
-          Write-Host "Status: $($sig.Status)"
-          Write-Host "StatusMessage: $($sig.StatusMessage)"
-          Write-Host "SignerCertificate.Subject: $($sig.SignerCertificate.Subject)"
-          Write-Host "SignerCertificate.Issuer: $($sig.SignerCertificate.Issuer)"
-          Write-Host "TimeStamperCertificate.Subject: $($sig.TimeStamperCertificate.Subject)"
-          if ($null -eq $sig.SignerCertificate) {
-            throw "Signed binary has no SignerCertificate"
-          }
-          if ($env:SIGNPATH_POLICY -eq "release-signing") {
-            if ($sig.Status -ne "Valid") {
-              throw "Expected Valid signature for release-signing, got $($sig.Status)"
-            }
-          } elseif ($sig.Status -notin @("Valid", "UnknownError")) {
-            throw "Expected Valid or UnknownError signature for test-signing, got $($sig.Status)"
-          }
-
-      - name: Package signed Windows archive
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "signed/rustysky.exe" "dist/rustysky.exe"
-          Compress-Archive -Path "dist/rustysky.exe", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "THIRD_PARTY_LICENSES" -DestinationPath "rustysky-x86_64-pc-windows-msvc.zip"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ github.event_name == 'workflow_dispatch' && 'test-signed-x86_64-pc-windows-msvc' || 'release-x86_64-pc-windows-msvc' }}
-          path: rustysky-x86_64-pc-windows-msvc.zip
-          retention-days: ${{ github.event_name == 'workflow_dispatch' && 7 || 90 }}
+          retention-days: 7
 
   publish:
-    needs: [build, build-windows]
-    if: github.event_name == 'push'
+    needs: build
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
-
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          path: dist
           pattern: release-*
           merge-multiple: true
-
-      - name: Compute SHA256SUMS
+      - name: Publish
         run: |
-          cd artifacts
-          sha256sum rustysky-* > SHA256SUMS
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            artifacts/rustysky-*
-            artifacts/SHA256SUMS
-          generate_release_notes: true
-          prerelease: false
+          cd dist
+          sha256sum -- * >SHA256SUMS
+          cat SHA256SUMS
+          # Write the notes in a draft release beforehand to replace the
+          # generated ones. It becomes public once every file is in place.
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "RustySky ${GITHUB_REF_NAME#v}"
+          gh release upload "$GITHUB_REF_NAME" --clobber -- *
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

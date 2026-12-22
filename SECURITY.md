@@ -16,18 +16,11 @@ RustySky is a desktop automation tool that observes the screen and injects mouse
 
 Official RustySky binaries, install scripts, and `SHA256SUMS` are published only from `https://github.com/8monish/rustysky` (GitHub Releases and `main`) and indexed at `https://github.com/8monish/rustysky`. Third-party download websites and community-maintained packages are unaffiliated; verify downloaded archives against the release `SHA256SUMS` on GitHub Releases before running them.
 
-## Code signing policy
+## Release files
 
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) (for Windows release binaries built via GitHub Actions).
+Releases are built from the public source by GitHub Actions ([release.yml](.github/workflows/release.yml)). They are not signed with a developer certificate, so Windows and macOS warn before the first start. Compare a download with `SHA256SUMS` from the same release if you want to check that it is complete and unchanged.
 
-### Roles and responsibilities
-
-- **Committers and Reviewers**: `@8monish` (all external pull requests are reviewed before merge).
-- **Approvers**: `@8monish` (every release signing request requires manual approval).
-
-All signing and source repository accounts require multi-factor authentication (MFA). Only release artifacts built directly from public source in this repository via GitHub Actions (`.github/workflows/release.yml`) are submitted for signing.
-
-### Privacy policy
+## Privacy policy
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 

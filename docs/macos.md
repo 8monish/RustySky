@@ -1,10 +1,10 @@
 # macOS Setup and Display Capture
 
-RustySky ships prebuilt archives for macOS Apple Silicon (`aarch64-apple-darwin`, `11.21 MiB` stripped in `v0.4.2` local Apple M4 build) and Intel (`x86_64-apple-darwin`) alongside source builds via `cargo`.
+RustySky ships a disk image and an archive for Apple silicon and for Intel. You can also build it from source with `cargo`.
 
 ## First launch and permissions
 
-- **Gatekeeper on downloaded binaries**: If macOS warns on the downloaded `rustysky` binary because it is not notarized yet, inspect it in System Settings -> Privacy & Security (Open Anyway) or clear the quarantine attribute after verifying `SHA256SUMS`:
+- **Gatekeeper on downloaded binaries**: If macOS warns on the downloaded `rustysky` binary because it is not notarized, inspect it in System Settings -> Privacy & Security (Open Anyway) or clear the quarantine attribute after verifying `SHA256SUMS`:
   ```sh
   xattr -d com.apple.quarantine "$(command -v rustysky)"
   ```

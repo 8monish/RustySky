@@ -1,0 +1,60 @@
+# Builds the .deb and .rpm packages from the programs in dist/programs.
+# VERSION=1.2.3 ARCH=amd64 nfpm package -f packaging/linux/nfpm.yaml -p deb
+name: rustysky
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+maintainer: 8monish <https://github.com/8monish>
+description: An AI that sees your screen and works your computer for you
+homepage: https://github.com/8monish/RustySky
+license: MIT OR Apache-2.0
+section: utils
+
+contents:
+  - src: dist/programs/
+    dst: /usr/bin/
+    file_info:
+      mode: 0755
+  - src: packaging/linux/rustysky.desktop
+    dst: /usr/share/applications/rustysky.desktop
+  - src: dist/rustysky-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/rustysky.png
+  - src: LICENSE-MIT
+    dst: /usr/share/doc/rustysky/LICENSE-MIT
+  - src: LICENSE-APACHE
+    dst: /usr/share/doc/rustysky/LICENSE-APACHE
+  - src: NOTICE
+    dst: /usr/share/doc/rustysky/NOTICE
+  - src: THIRD_PARTY_LICENSES/
+    dst: /usr/share/doc/rustysky/THIRD_PARTY_LICENSES/
+
+# The settings window loads the graphics and keyboard libraries at run time, so
+# they do not show up as linked libraries.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+      - libgl1
+      - libegl1
+      - libx11-6
+      - libx11-xcb1
+      - libxcursor1
+      - libxi6
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - alsa-utils
+  rpm:
+    # Library names are the same on every distribution. Package names are not.
+    depends:
+      - glibc >= 2.35
+      - libgcc_s.so.1()(64bit)
+      - libGL.so.1()(64bit)
+      - libEGL.so.1()(64bit)
+      - libX11.so.6()(64bit)
+      - libX11-xcb.so.1()(64bit)
+      - libXcursor.so.1()(64bit)
+      - libXi.so.6()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - alsa-utils
