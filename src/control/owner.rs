@@ -154,6 +154,8 @@ pub(super) struct Owner {
     muted: bool,
     /// Where cancelling the text field returns to. None after interrupted work.
     edit_return: Option<SessionState>,
+    /// One interrupted local request, available only to the editor replacing it.
+    edit_history: Option<Arc<str>>,
     authority: authority::Authority,
     voice_grant: Option<GrantLease>,
     memory_reload_task: Option<MemoryReloadTask>,
@@ -279,6 +281,7 @@ impl Owner {
             muted: runtime.start_muted,
             runtime,
             edit_return: None,
+            edit_history: None,
             authority: authority::Authority::new(),
             voice_grant: None,
             memory_reload_task: None,
@@ -751,8 +754,16 @@ impl Owner {
             OverlayEvent::SubmitCommand(text) => {
                 // Only an explicit commit from the local editor can resume editing.
                 if self.status.state == Editing {
+                    let history = self.edit_history.take();
                     match self.resume().await {
-                        Ok(()) => self.command(CommandOrigin::LocalText, text, None).await,
+                        Ok(()) => {
+                            self.command(CommandOrigin::LocalText, text, None).await;
+                            // Admission has scheduled a fresh capture. Keep history
+                            // out of shortcut parsing, the HUD and rejected prompts.
+                            if self.status.state == Running && !self.instant_turn {
+                                self.edit_history = history;
+                            }
+                        }
                         Err(error) => self.report_error(error),
                     }
                 }
@@ -1477,6 +1488,10 @@ impl Owner {
         self.active_command = reply.active_tool();
         let admission = admission::SafetyAdmission {
             review_id: self.status.next_seq - 1,
+            requested: reply
+                .tool
+                .as_deref()
+                .is_some_and(|id| id.starts_with(super::FREEFALL_REVIEW)),
             repeated: reply.tool.is_some()
                 && effect(&update) == Effect::DesktopInput
                 && self.repeats.blocks(&update),

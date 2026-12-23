@@ -248,6 +248,8 @@ pub enum BrainEvent {
         epoch: brain::PromptEpoch,
         delivery: crate::frame::FrameDelivery,
     },
+    /// Transient local status, never part of the answer or conversation memory.
+    Progress(String),
     TextDelta(String),
     Audio(Pcm),
     Update {

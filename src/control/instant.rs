@@ -1,4 +1,5 @@
 //! Recognizes exact local commands and hands their updates to the control gate.
+//! Shortcut phrases adapted from Freefall's src/freefall/instant.py (MIT).
 use url::Url;
 
 use super::{Action, NormPoint, Target, Update};
@@ -16,15 +17,30 @@ pub(super) fn parse(text: &str) -> Option<Update> {
     {
         return None;
     }
-    if lower.starts_with("open ") {
-        return open_url(text["open ".len()..].trim());
+    if lower.starts_with("open ")
+        && let Some(url) = open_url(text["open ".len()..].trim())
+    {
+        return Some(url);
     }
 
     let phrase = lower.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
     let phrase = phrase.trim_end_matches(['.', '!', '。', '！']);
+    if let Some(name) = phrase
+        .strip_prefix("open ")
+        .or_else(|| phrase.strip_prefix("launch "))
+    {
+        let target = application(name)?;
+        return Some(Update::SemanticAction {
+            intent: "launch_app".into(),
+            target: target.into(),
+            expected_effect: "The app opens".into(),
+        });
+    }
     let action = match phrase {
-        "clear" | "clear screen" | "clear annotations" | "clear overlay" | "清除标注"
-        | "清空标注" => Action::Clear,
+        "clear" | "clear screen" | "clear annotations" | "clear overlay" | "clear highlights"
+        | "clear drawings" | "remove annotations" | "清除标注" | "清空标注" => {
+            Action::Clear
+        }
         _ => Action::Scroll {
             target: Target::Point(NormPoint { x: 0.5, y: 0.5 }),
             delta: scroll_delta(phrase)?,
@@ -33,8 +49,40 @@ pub(super) fn parse(text: &str) -> Option<Update> {
     Some(Update::Ready(action))
 }
 
+// Only pass known launcher names. An arbitrary filename, argument list or
+// fragment of a longer request never becomes an instant launch.
+fn application(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "notepad" if cfg!(windows) => "Notepad",
+        "file explorer" if cfg!(windows) => "explorer",
+        "calculator" | "calc" if cfg!(windows) => "calc",
+        "safari" if cfg!(target_os = "macos") => "Safari",
+        "textedit" if cfg!(target_os = "macos") => "TextEdit",
+        "finder" if cfg!(target_os = "macos") => "Finder",
+        "calculator" if cfg!(target_os = "macos") => "Calculator",
+        "chrome" | "google chrome" if cfg!(target_os = "linux") => "google-chrome",
+        "firefox" | "mozilla firefox" if cfg!(target_os = "linux") => "firefox",
+        "chrome" | "google chrome" => "Google Chrome",
+        "edge" | "microsoft edge" if cfg!(windows) || cfg!(target_os = "macos") => "Microsoft Edge",
+        "firefox" | "mozilla firefox" => "Firefox",
+        _ => return None,
+    })
+}
+
 pub(super) fn parse_browser(text: &str, active_window: Option<&WindowInfo>) -> Option<Update> {
-    if text.trim().chars().count() > 80 || !is_browser(active_window) {
+    if !is_browser(active_window) {
+        return None;
+    }
+    browser_shortcut(text)
+}
+
+/// Preflight without capturing a window. Execution still requires live focus.
+pub(super) fn browser_candidate(text: &str) -> bool {
+    browser_shortcut(text).is_some()
+}
+
+fn browser_shortcut(text: &str) -> Option<Update> {
+    if text.trim().chars().count() > 80 {
         return None;
     }
     let phrase = text
@@ -44,13 +92,21 @@ pub(super) fn parse_browser(text: &str, active_window: Option<&WindowInfo>) -> O
         .join(" ");
     let (modifier, back, forward) = crate::desktop::BROWSER_SHORTCUTS;
     let keys: &[&str] = match phrase.trim_end_matches(['.', '!', '。', '！']) {
-        "next tab" | "下一个标签页" => &["Ctrl", "Tab"],
-        "previous tab" | "prev tab" | "上一个标签页" => &["Ctrl", "Shift", "Tab"],
+        "next tab" | "switch to the next tab" | "下一个标签页" => &["Ctrl", "Tab"],
+        "previous tab" | "prev tab" | "switch to the previous tab" | "上一个标签页" => {
+            &["Ctrl", "Shift", "Tab"]
+        }
+        "new tab" | "open a new tab" | "open new tab" => &[modifier, "t"],
+        "zoom in" => &[modifier, "="],
+        "zoom out" => &[modifier, "-"],
         "select all" | "全选" => &[modifier, "a"],
-        "reload" | "refresh" | "刷新" | "刷新页面" | "重新加载" => &[modifier, "r"],
-        "back" | "go back" | "后退" | "返回上一页" => &back,
+        "reload" | "refresh" | "refresh the page" | "reload this page" | "刷新" | "刷新页面"
+        | "重新加载" => &[modifier, "r"],
+        "back" | "go back" | "go back a page" | "后退" | "返回上一页" => &back,
         "forward" | "go forward" | "前进" => &forward,
-        "find" | "查找" | "页内查找" => &[modifier, "f"],
+        "find" | "open the find bar" | "find on this page" | "查找" | "页内查找" => {
+            &[modifier, "f"]
+        }
         _ => return None,
     };
     let chord = keys.iter().map(|key| (*key).to_owned()).collect();
@@ -75,8 +131,10 @@ fn scroll_delta(phrase: &str) -> Option<i32> {
     match phrase {
         "scroll up" | "向上滚" => Some(3),
         "scroll down" | "向下滚" => Some(-3),
-        "page up" => Some(8),
-        "page down" => Some(-8),
+        "page up" | "scroll up a page" | "scroll up one page" => Some(8),
+        "scroll up half a page" => Some(4),
+        "page down" | "scroll down a page" | "scroll down one page" => Some(-8),
+        "scroll down half a page" => Some(-4),
         _ => {
             let (direction, count) = phrase.strip_prefix("scroll ")?.split_once(' ')?;
             let sign = match direction {
@@ -156,6 +214,7 @@ pub(super) fn is_browser(window: Option<&WindowInfo>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::control::{ControlValidation, gate};
 
     #[test]
     fn exact_clear_and_scroll_phrases_follow_the_desktop_scroll_sign() {
@@ -164,6 +223,9 @@ mod tests {
             "  CLEAR\t SCREEN!  ",
             "clear annotations.",
             "clear overlay",
+            "clear highlights",
+            "clear drawings",
+            "remove annotations",
             "清除标注。",
             "清空标注！",
         ] {
@@ -175,10 +237,14 @@ mod tests {
             ("scroll up 5", 5),
             ("scroll up 100000000000000000000", 20),
             ("page up", 8),
+            ("scroll up one page", 8),
+            ("scroll up half a page", 4),
             ("scroll down", -3),
             ("向下滚", -3),
             ("scroll down 25", -20),
             ("page down", -8),
+            ("scroll down a page", -8),
+            ("scroll down half a page", -4),
         ] {
             assert_eq!(
                 parse(text),
@@ -211,11 +277,46 @@ mod tests {
             "type hello",
             "again",
             "open terminal",
+            "open notepad and type hello",
+            "open notepad.exe",
+            "open notepad --help",
+            "open cmd",
+            "open powershell",
+            "open calculator?",
+            "launch https://example.com",
+            "launch chrome --incognito",
+            "open a new tab",
+            "how do I open chrome",
+            r"open C:\Apps\firefox.exe",
         ] {
             assert_eq!(parse(text), None, "{text}");
         }
         let long = format!("open https://example.com/{}", "界".repeat(60));
         assert_eq!(parse(&long), None);
+    }
+
+    #[test]
+    fn shortcuts_request_a_normal_desktop_launch() {
+        for (phrase, name) in [
+            (" Open   Chrome! ", application("chrome").unwrap()),
+            ("launch Firefox", application("firefox").unwrap()),
+            #[cfg(windows)]
+            ("open Notepad", "Notepad"),
+            #[cfg(windows)]
+            ("open Calculator", "calc"),
+            #[cfg(windows)]
+            ("open File Explorer", "explorer"),
+            #[cfg(target_os = "macos")]
+            ("open TextEdit", "TextEdit"),
+        ] {
+            let update = parse(phrase).unwrap();
+            ControlValidation::update(&update).unwrap();
+            assert_eq!(gate::effect(&update), gate::Effect::DesktopInput);
+            assert!(
+                matches!(update, Update::SemanticAction { intent, target, .. }
+                if intent == "launch_app" && target == name)
+            );
+        }
     }
 
     #[test]
@@ -327,17 +428,49 @@ mod tests {
         for text in [
             "select all and press delete",
             "find foo",
+            "find on this page and type xyz",
+            "open a new tab then go to example.com",
+            "zoom in twice",
             "全选然后删除",
             "刷新并提交",
         ] {
             assert_eq!(parse_browser(text, Some(&window)), None, "{text}");
+            assert!(!browser_candidate(text));
+        }
+        let modifier = crate::desktop::BROWSER_SHORTCUTS.0;
+        for (text, key) in [
+            ("open a new tab", "t"),
+            ("new tab", "t"),
+            ("zoom in", "="),
+            ("zoom out", "-"),
+            ("open the find bar", "f"),
+            ("refresh the page", "r"),
+        ] {
+            assert!(browser_candidate(text));
+            let update = parse_browser(text, Some(&window)).unwrap();
+            ControlValidation::update(&update).unwrap();
+            assert_eq!(gate::effect(&update), gate::Effect::DesktopInput);
+            assert_eq!(
+                update,
+                Update::Ready(Action::Key {
+                    chord: vec![modifier.into(), key.into()]
+                })
+            );
         }
         assert_eq!(
             parse_browser("  SELECT   ALL！ ", Some(&window)),
             parse_browser("全选", Some(&window))
         );
         window.app = Some("Editor".into());
-        for text in ["select all", "刷新", "back", "forward", "查找"] {
+        for text in [
+            "select all",
+            "刷新",
+            "back",
+            "forward",
+            "查找",
+            "new tab",
+            "zoom in",
+        ] {
             assert_eq!(parse_browser(text, Some(&window)), None);
             assert_eq!(parse_browser(text, None), None);
         }

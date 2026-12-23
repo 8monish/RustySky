@@ -1868,6 +1868,7 @@ async fn the_chat_sits_above_the_sky_bar_without_moving_it() {
         Some(Chat {
             asked: text(asked),
             said: text(said),
+            progress: None,
             problem: text(problem),
         })
     };

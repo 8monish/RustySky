@@ -2109,6 +2109,26 @@ async fn each_physically_confirmed_brain_action_counts_once() {
 }
 
 #[tokio::test]
+async fn an_editor_reply_stays_visible_after_the_session_returns_to_ready() {
+    let io = Arc::new(Harness::default());
+    let control = io.start().await;
+    control.begin_edit().await.unwrap();
+    io.hud
+        .push(OverlayEvent::SubmitCommand("What is active?".into()));
+    until_inputs(&io, 2).await;
+    let (_, events) = io.brains.lock().unwrap()[0].clone();
+    events
+        .unbounded_send(BrainEvent::TextDelta("The editor.".into()))
+        .unwrap();
+    events.unbounded_send(BrainEvent::Finished).unwrap();
+    until_state(&control, SessionState::Ready).await;
+    let chat = io.chat.lock().unwrap().clone().unwrap();
+    assert_eq!(chat.asked.as_deref(), Some("What is active?"));
+    assert_eq!(chat.said.as_deref(), Some("The editor."));
+    assert!(io.applied.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn new_command_fences_old_brain_and_tool_result_returns_to_active_stream() {
     let io = Arc::new(Harness::default());
     let control = io.start().await;

@@ -20,6 +20,9 @@ motor = "direct"
 verify = { provider = "shared", model = "deepseek-reasoner" }
 
 [control]
+# engine = "freefall"  # Run engine/freefall/setup.py first. Other options are script (default) and tools.
+# Add only configured providers trusted to receive the task, history and screen.
+# freefall_fallbacks = [{provider = "gemini", model = "gemini-3.1-flash-lite"}, "openrouter"]
 # execution_mode = "standard"  # standard, step_confirm, dry_run, guide
 model_timeout_secs = 60
 action_block_enabled = false

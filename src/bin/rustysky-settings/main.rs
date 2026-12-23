@@ -20,7 +20,8 @@ use eframe::egui::{
 };
 use rustysky::{
     config::{
-        AppConfig, HudAnchor, HudStyle, MemoryConfig, ProviderConfig, persist::PreferencesPatch,
+        AppConfig, Engine, HudAnchor, HudStyle, MemoryConfig, MemorySnapshot, MemoryStore,
+        ProviderConfig, persist::PreferencesPatch,
     },
     control::{ActionPacing, ExecutionMode},
     daemon::RuntimeSettingsPatch,
@@ -49,6 +50,11 @@ const SHORTCUTS: [&str; 6] = [
     "Alt+Space",
     "F9",
     "off",
+];
+const ENGINES: [(Engine, &str); 3] = [
+    (Engine::Freefall, "Freefall"),
+    (Engine::Script, "Script"),
+    (Engine::Tools, "Tools"),
 ];
 const PACING: [(ActionPacing, &str); 3] = [
     (ActionPacing::Fast, "Fast"),
@@ -138,6 +144,7 @@ struct App {
     needs_restart: bool,
     notice: Option<(String, bool, Instant)>,
     instructions: Option<String>,
+    memory_draft: Option<MemorySnapshot>,
     confirm_reset: bool,
     logo: egui::TextureHandle,
     intro: Option<Intro>,
@@ -179,6 +186,7 @@ impl App {
             needs_restart: false,
             notice: None,
             instructions: None,
+            memory_draft: None,
             confirm_reset: false,
             logo,
             intro: None,
@@ -221,6 +229,10 @@ impl App {
                 Done::Hosts(hosts) => self.hosts = hosts,
                 Done::Key(role, status) => self.editor(role).status = Some(status),
                 Done::Models(role, names) => self.editor(role).found = names,
+                Done::Memory(draft) => {
+                    self.memory_draft = draft;
+                    self.confirm_reset = false;
+                }
                 Done::Notice(text) => self.notice = Some((text, false, Instant::now())),
                 Done::Failed(text) => self.notice = Some((text, true, Instant::now())),
                 Done::NeedsRestart => {
@@ -257,6 +269,21 @@ impl App {
         });
         line(ui);
         self.custom_instructions(ui, config);
+        line(ui);
+        row(
+            ui,
+            "Desktop engine",
+            "Freefall needs local setup. Restart to apply.",
+            |ui| {
+                if let Some(engine) = menu(ui, "engine", &config.control.engine, &labels(&ENGINES))
+                {
+                    self.preferences(PreferencesPatch {
+                        engine: Some(engine),
+                        ..Default::default()
+                    });
+                }
+            },
+        );
         line(ui);
         row(
             ui,
@@ -310,7 +337,7 @@ impl App {
         row(
             ui,
             "Memory",
-            "Remember what you ask it to, across sessions",
+            "Save facts across sessions with “remember …”",
             |ui| {
                 let on = config.memory.enabled;
                 if switch(ui, on, "Memory") {
@@ -319,9 +346,20 @@ impl App {
                         ..Default::default()
                     });
                 }
+                if self.memory_draft.is_none()
+                    && ui
+                        .add_enabled(self.busy == 0, egui::Button::new("Manage…"))
+                        .clicked()
+                {
+                    self.send(Job::ReadMemory);
+                }
             },
         );
         line(ui);
+        if self.memory_draft.is_some() {
+            self.edit_memory(ui);
+            return;
+        }
         row(ui, "Reset RustySky's memory", "", |ui| {
             let label = if self.confirm_reset {
                 "Delete everything"
@@ -338,6 +376,48 @@ impl App {
                 self.confirm_reset = false;
             }
         });
+    }
+
+    fn edit_memory(&mut self, ui: &mut Ui) {
+        note(
+            ui,
+            "Keep one fact per line. Edit or remove lines here. When memory is on, your models can read these notes. Keep passwords and keys out.",
+        );
+        let Some(draft) = &mut self.memory_draft else {
+            return;
+        };
+        let mut save = None;
+        let mut cancel = false;
+        ui.add_enabled_ui(self.busy == 0, |ui| {
+            ui.add(
+                TextEdit::multiline(&mut draft.text)
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY)
+                    .char_limit(MemoryStore::MAX_CHARS)
+                    .hint_text("My project uses Firefox for browser testing."),
+            );
+            ui.add_space(8.);
+            ui.horizontal(|ui| {
+                if primary(ui, "Save memory").clicked() {
+                    save = Some(draft.clone());
+                }
+                cancel = ui.button("Cancel").clicked();
+                ui.label(
+                    RichText::new(format!(
+                        "{} / {}",
+                        draft.text.chars().count(),
+                        MemoryStore::MAX_CHARS
+                    ))
+                    .color(MUTED),
+                );
+            });
+        });
+        ui.add_space(10.);
+        if let Some(draft) = save {
+            self.send(Job::SaveMemory(draft));
+        } else if cancel {
+            self.memory_draft = None;
+        }
     }
 
     fn custom_instructions(&mut self, ui: &mut Ui, config: &AppConfig) {
@@ -382,6 +462,11 @@ impl App {
 
     fn provider(&mut self, ui: &mut Ui, role: Role) {
         let busy = self.busy > 0;
+        let allow_fallback = role == Role::Brain
+            && self
+                .config
+                .as_ref()
+                .is_some_and(|app| app.control.engine == Engine::Freefall);
         let mut job = None;
         let mut check = false;
         let editor = self.editor(role);
@@ -410,6 +495,13 @@ impl App {
                 });
             }
             line(ui);
+            let need_new_key = editor.key.trim().is_empty()
+                && editor.status != Some(KeyStatus::NotNeeded)
+                && editor
+                    .choices
+                    .get(editor.selected)
+                    .and_then(|c| c.provider.as_ref())
+                    .is_none_or(|(_, original)| model::changed_address(provider, original));
             row(ui, "Model", "", |ui| {
                 let model = provider.model.get_or_insert_default();
                 if !editor.found.is_empty() {
@@ -424,7 +516,8 @@ impl App {
                     }
                 } else {
                     if ui
-                        .add_enabled(!busy, egui::Button::new("Find"))
+                        .add_enabled(!busy && !need_new_key, egui::Button::new("Find"))
+                        .on_disabled_hover_text("Enter a new key for the changed address")
                         .on_hover_text("Check the connection and list the models")
                         .clicked()
                     {
@@ -440,6 +533,7 @@ impl App {
             if editor.status != Some(KeyStatus::NotNeeded) || custom {
                 line(ui);
                 let note = match &editor.status {
+                    _ if need_new_key => "Enter a new key for this address",
                     Some(KeyStatus::Saved) => "Saved for your Windows account only",
                     Some(KeyStatus::Environment) => "Using your environment variable",
                     Some(KeyStatus::Unreadable) => "The saved key cannot be read",
@@ -497,6 +591,16 @@ impl App {
                     ));
                     editor.dirty = false;
                 }
+                if allow_fallback
+                    && let Some((name, provider)) = &editor.provider
+                    && !model::hears(provider)
+                    && ui.add_enabled(!busy, egui::Button::new("Save as fallback"))
+                        .on_hover_text("Keep the current model. A new key is saved separately for this account.")
+                        .clicked()
+                {
+                    job = Some(Job::SaveFallback(name.clone(), trimmed(provider), std::mem::take(&mut editor.key)));
+                    editor.dirty = false;
+                }
             });
             ui.add_space(10.);
         }
@@ -505,6 +609,50 @@ impl App {
         }
         if let Some(job) = job {
             self.send(job);
+        }
+    }
+
+    fn fallbacks(&mut self, ui: &mut Ui, config: &AppConfig) {
+        note(
+            ui,
+            "Choose a vision model above and use Save as fallback. If a limit is reached, these providers receive the task and screenshots in order.",
+        );
+        let routes = &config.control.freefall_fallbacks;
+        for (index, route) in routes.iter().enumerate() {
+            let provider = config.active_provider("brain", route).ok().flatten();
+            let model = provider
+                .as_ref()
+                .and_then(rustysky::config::effective_model_id)
+                .unwrap_or("Default model");
+            line(ui);
+            ui.push_id(index, |ui| {
+                row(
+                    ui,
+                    &format!("{}. {}", index + 1, route.provider()),
+                    model,
+                    |ui| {
+                        let mut next = routes.clone();
+                        if ui
+                            .add_enabled(self.busy == 0, egui::Button::new("Remove"))
+                            .on_hover_text("Keep the saved provider and key")
+                            .clicked()
+                        {
+                            next.remove(index);
+                        } else if ui
+                            .add_enabled(self.busy == 0 && index > 0, egui::Button::new("Move up"))
+                            .clicked()
+                        {
+                            next.swap(index - 1, index);
+                        } else {
+                            return;
+                        }
+                        self.preferences(PreferencesPatch {
+                            freefall_fallbacks: Some(next),
+                            ..Default::default()
+                        });
+                    },
+                );
+            });
         }
     }
 
@@ -643,6 +791,9 @@ impl eframe::App for App {
                             };
                             card(ui, "", |ui| self.general(ui, &config));
                             card(ui, "Model", |ui| self.provider(ui, Role::Brain));
+                            if config.control.engine == Engine::Freefall {
+                                card(ui, "Automatic fallbacks", |ui| self.fallbacks(ui, &config));
+                            }
                             card(ui, "Voice", |ui| {
                                 if config.routing.speech.provider() == "passthrough" {
                                     note(ui, "Your model listens to the microphone by itself.");

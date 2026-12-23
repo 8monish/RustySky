@@ -346,6 +346,8 @@ pub enum Engine {
     /// The model writes one plain command per line. Works with any model.
     #[default]
     Script,
+    /// Run the upstream Freefall planner with native capture and input.
+    Freefall,
     /// The model calls functions, for models trained on tool use.
     Tools,
 }
@@ -372,6 +374,9 @@ pub struct ControlSettings {
     pub verify_roi: Option<Rect>,
     pub action_block_enabled: bool,
     pub engine: Engine,
+    /// Ordered vision routes allowed to receive the same Freefall screen request.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub freefall_fallbacks: Vec<RoleRoute>,
     pub x11_repeat_key_gap_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speech_eot: Option<SpeechEotConfig>,
@@ -399,6 +404,7 @@ impl Default for ControlSettings {
             verify_roi: None,
             action_block_enabled: false,
             engine: Engine::default(),
+            freefall_fallbacks: Vec::new(),
             x11_repeat_key_gap_ms: None,
             speech_eot: None,
         }
@@ -1015,6 +1021,18 @@ impl AppConfig {
                 return Err(invalid("Invalid provider name"));
             }
             provider.validate()?;
+        }
+        for route in &self.control.freefall_fallbacks {
+            let provider = self
+                .active_provider("brain", route)?
+                .ok_or_else(|| invalid("Freefall needs an HTTP vision provider"))?;
+            use crate::models::WireProtocol::*;
+            if !matches!(
+                crate::models::Catalog::builtin().resolve_protocol(&provider)?,
+                GeminiHttp | OpenAiChat | OpenAiResponses | AnthropicMessages | OllamaChat
+            ) {
+                return Err(invalid("Unsupported Freefall fallback protocol"));
+            }
         }
         crate::models::RoutePlan::resolve(self, &crate::models::Catalog::builtin())?;
         Ok(())

@@ -36,6 +36,12 @@ Source: "..\..\LICENSE-MIT"; DestDir: "{app}"
 Source: "..\..\LICENSE-APACHE"; DestDir: "{app}"
 Source: "..\..\NOTICE"; DestDir: "{app}"
 Source: "..\..\THIRD_PARTY_LICENSES\*"; DestDir: "{app}\THIRD_PARTY_LICENSES"; Flags: recursesubdirs
+; Install only portable planner files. setup.py creates the local virtual environment.
+Source: "..\..\engine\freefall\bridge.py"; DestDir: "{app}\engine\freefall"
+Source: "..\..\engine\freefall\setup.py"; DestDir: "{app}\engine\freefall"
+Source: "..\..\engine\freefall\requirements.txt"; DestDir: "{app}\engine\freefall"
+Source: "..\..\engine\freefall\upstream.zip"; DestDir: "{app}\engine\freefall"
+Source: "..\..\engine\freefall\README.md"; DestDir: "{app}\engine\freefall"
 
 [Icons]
 Name: "{autoprograms}\RustySky"; Filename: "{app}\rustysky-app.exe"

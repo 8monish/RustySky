@@ -13,6 +13,10 @@ use tokio::{
 };
 
 use super::bounded::{BoundedWire, Client, Codec, Prompt, Reports, Transcript};
+mod bridge;
+pub(super) mod failover;
+mod freefall;
+mod skills;
 use crate::{
     control::{Action, ExecutionMode, ResultMsg, Update},
     desktop::{NormPoint, Observation},
@@ -27,13 +31,14 @@ use crate::{
     },
     overlay::OverlayShape,
 };
+use freefall::Request;
 
 /// Requests one job may take before it stops and says so.
 const MAX_TURNS: usize = 40;
 /// Consecutive replies that moved nothing forward.
 const MAX_FRUITLESS: usize = 4;
-/// Longest server-requested pause that is worth waiting out.
-const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+/// All retry backoffs and requests after a transient failure share this time.
+const RECOVERY_WINDOW: Duration = Duration::from_secs(15);
 /// An app needs a moment to draw what the last command caused.
 const SETTLE: Duration = Duration::from_millis(350);
 const SETTLE_OPEN: Duration = Duration::from_millis(900);
@@ -48,6 +53,10 @@ pub(super) fn open<C: Codec>(
     ctx: Ctx,
     input: Input<BrainInput>,
 ) -> Output<BrainEvent> {
+    let mut interrupted = crate::control::INTERRUPTED_REQUEST
+        .try_with(Clone::clone)
+        .ok()
+        .flatten();
     output(ctx.clone(), move |events| async move {
         let session = client
             .sessions
@@ -58,7 +67,7 @@ pub(super) fn open<C: Codec>(
             .clone();
         let mut ctx = ctx;
         let mut desk = Desk {
-            input,
+            input: input.peekable(),
             latest: None,
         };
         while let Some(item) = desk.input.next().await {
@@ -81,9 +90,23 @@ pub(super) fn open<C: Codec>(
                 BrainInput::Text(ref task) => {
                     // The screen belongs to the job. A later one brings its own.
                     desk.frame().await;
-                    let reply = Job::new(&client, &ctx, &events, &mut desk, &mut history, task)
-                        .run()
-                        .await?;
+                    let mut job = Job::new(&client, &ctx, &events, &mut desk, &mut history, task);
+                    // This edit may refer to the interrupted task. Never commit the
+                    // cancelled request or its unfinished actions to session history.
+                    if let Some(previous) = interrupted.take() {
+                        job.earlier.push(format!(
+                            "Interrupted request (history only, follow only the latest user request and do not replay old actions): {}",
+                            Value::String(brief(&previous))
+                        ));
+                    }
+                    let reply = if client.config.engine == crate::config::Engine::Freefall
+                        && job.desk.latest.is_some()
+                    {
+                        job.run_freefall().await?
+                    } else {
+                        // Headless text requests have no display for Freefall to plan on.
+                        job.run().await?
+                    };
                     desk.latest = None;
                     history.epoch.stage(&item, &reply);
                     history.epoch.commit_staged();
@@ -108,23 +131,25 @@ pub(super) fn open<C: Codec>(
 
 /// What the session sends back: results and the frames that follow them.
 struct Desk {
-    input: Input<BrainInput>,
+    input: futures::stream::Peekable<Input<BrainInput>>,
     latest: Option<(Observation, u64)>,
 }
 
 impl Desk {
     /// Take the frame that accompanies the item just read, if there is one.
     async fn frame(&mut self) -> bool {
-        match timeout(FRAME_WAIT, self.input.next()).await {
-            Ok(Some(BrainInput::Observation {
-                observation,
-                scene_revision,
-            })) => {
-                self.latest = Some((observation, scene_revision));
-                true
-            }
-            _ => false,
-        }
+        // A follow-up or memory update can arrive instead. Leave it queued.
+        let next = std::pin::Pin::new(&mut self.input)
+            .next_if(|item| matches!(item, BrainInput::Observation { .. }));
+        let Ok(Some(BrainInput::Observation {
+            observation,
+            scene_revision,
+        })) = timeout(FRAME_WAIT, next).await
+        else {
+            return false;
+        };
+        self.latest = Some((observation, scene_revision));
+        true
     }
 }
 
@@ -139,6 +164,9 @@ struct Seen {
 #[derive(Default)]
 struct Turn {
     commands: usize,
+    actions: Vec<Update>,
+    /// Frame immediately before the last action that should visibly change the app.
+    before: Option<Observation>,
     /// Something ran that can change the screen.
     acted: bool,
     drew: bool,
@@ -146,7 +174,7 @@ struct Turn {
     settle: Duration,
     /// A line could not run, so the lines after it were dropped.
     stopped: bool,
-    spoken: Vec<String>,
+    last_spoken: Option<String>,
     done: Option<String>,
     shapes: Vec<OverlayShape>,
     drawn: Vec<String>,
@@ -159,6 +187,16 @@ struct Reading {
     cut: bool,
 }
 
+/// The native engine consumes parsed commands. Freefall owns its own parser
+/// and must see the original provider deltas, including all line boundaries.
+enum Sink {
+    Lines(mpsc::UnboundedSender<Parsed>),
+    Deltas {
+        tx: mpsc::UnboundedSender<String>,
+        has_backups: bool,
+    },
+}
+
 struct Job<'a, C> {
     client: &'a Client<C>,
     ctx: &'a Ctx,
@@ -166,6 +204,9 @@ struct Job<'a, C> {
     desk: &'a mut Desk,
     history: &'a mut Transcript,
     task: &'a str,
+    request: Request,
+    repeats: freefall::Repeats,
+    earlier: Vec<String>,
     mode: ExecutionMode,
     space: &'static str,
     said: Vec<String>,
@@ -191,8 +232,11 @@ impl<'a, C: Codec> Job<'a, C> {
             ctx,
             events,
             desk,
+            earlier: history.epoch.recent().to_vec(),
             history,
             task,
+            request: freefall::request(task),
+            repeats: Default::default(),
             mode,
             space: script::space(client.config.model.as_deref()),
             said: vec![],
@@ -206,20 +250,71 @@ impl<'a, C: Codec> Job<'a, C> {
 
     /// Returns everything the user was told.
     async fn run(mut self) -> Result<String, ModelError> {
-        let system = script::instructions(self.space, self.mode);
+        let mut system = script::instructions(self.space, self.mode);
+        if self.desk.latest.is_some() {
+            skills::append(&mut system, self.task, self.request, self.mode);
+        }
         let guide = self.mode == ExecutionMode::Guide;
         let mut fruitless = 0;
+        let mut acted = false;
         for number in 1..=MAX_TURNS {
+            if self.desk.latest.is_some() {
+                let message = if number == 1 {
+                    "Reading the screen…"
+                } else if acted {
+                    "Checking the result…"
+                } else {
+                    "Looking again…"
+                };
+                self.events
+                    .emit(BrainEvent::Progress(message.into()))
+                    .await?;
+            }
             let request = self.compose(number).await?;
-            let (turn, reading) = self.turn(&system, &request).await?;
-            if let Some(summary) = &turn.done {
-                self.tell(summary).await?;
+            let (mut turn, reading) = self.turn(&system, &request).await?;
+            let prose = reading.prose.join("\n");
+            let spoken = turn.last_spoken.as_deref().map(str::trim);
+            let has_action = !turn.actions.is_empty();
+            acted |= has_action;
+            // A done on the same line batch as a click can precede the app's
+            // response. Check its effect once before reporting success.
+            let check = turn.before.is_some() && turn.done.is_some();
+            if check {
+                self.settle(&turn).await?;
+                if !self.changed_since(turn.before.as_ref()) {
+                    turn.done = None;
+                    turn.stopped = true;
+                    self.feedback.push("The last action had no visible effect after settling. Check the new screenshot. Do not repeat a submission. If already complete, explain why, otherwise try a different approach or ask for help.".into());
+                }
+            }
+            // An annotation or a promise alone does not fulfill an explicit
+            // desktop request. Give the model a chance to correct the response.
+            let answer = spoken.or(turn.done.as_deref()).unwrap_or(&prose);
+            if !guide
+                && self.seen.is_some()
+                && self.request == Request::Act
+                && !acted
+                && !turn.stopped
+                && !reading.cut
+                && self.zoom.is_none()
+                && (turn.drew || !answer.trim().is_empty() || turn.done.is_some())
+                && !freefall::asks_or_blocked(answer)
+            {
+                turn.done = None;
+                turn.stopped = true;
+                self.feedback.push("No desktop action ran. Drawings and descriptions do not operate the app. Perform the requested action if safe, or ask a specific question with say and stop.".into());
+            }
+            if let Some(summary) = turn.done.as_deref().map(str::trim) {
+                if summary.is_empty() && spoken.is_none() && !reading.cut && !turn.acted {
+                    self.tell(&prose).await?;
+                } else if spoken != Some(summary) {
+                    self.tell(summary).await?;
+                }
                 return Ok(self.replied);
             }
-            let prose = reading.prose.join("\n");
             if turn.commands == 0 && !turn.stopped {
-                // Some models just answer. Accept it once they have been told how.
-                if !prose.trim().is_empty() && !reading.cut && (guide || fruitless > 0) {
+                // A complete plain answer needs no second request or desktop input.
+                if !prose.trim().is_empty() && !reading.cut {
                     self.tell(prose.trim()).await?;
                     return Ok(self.replied);
                 }
@@ -234,12 +329,17 @@ impl<'a, C: Codec> Job<'a, C> {
             } else if !turn.stopped
                 && self.zoom.is_none()
                 && !turn.acted
-                && (guide || !turn.spoken.is_empty())
+                && (turn.drew || spoken.is_some())
             {
                 // It answered or asked something. The next move is the user's.
+                if spoken.is_none() {
+                    self.tell(&prose).await?;
+                }
                 return Ok(self.replied);
             }
-            if turn.acted || turn.drew || !turn.spoken.is_empty() || self.zoom.is_some() {
+            if has_action
+                || (!turn.stopped && (turn.drew || spoken.is_some() || self.zoom.is_some()))
+            {
                 fruitless = 0;
             } else {
                 fruitless += 1;
@@ -250,13 +350,26 @@ impl<'a, C: Codec> Job<'a, C> {
                     )));
                 }
             }
-            if !guide {
+            if !guide && !check {
                 self.settle(&turn).await?;
+            }
+            if has_action && self.mode != ExecutionMode::DryRun {
+                let changed = self.changed_since(self.seen.as_ref().map(|s| &s.observation));
+                self.repeats.record(turn.actions, changed);
             }
         }
         Err(ModelError::Protocol(format!(
             "The job was not finished after {MAX_TURNS} steps"
         )))
+    }
+
+    fn changed_since(&self, before: Option<&Observation>) -> bool {
+        before
+            .zip(self.desk.latest.as_ref())
+            .is_some_and(|(before, (after, _))| {
+                before.observation_id != after.observation_id
+                    && crate::control::progressed(before, after)
+            })
     }
 
     /// Build the only message of this turn from what is known now.
@@ -294,7 +407,7 @@ impl<'a, C: Codec> Job<'a, C> {
             task: self.task,
             said: &self.said,
             notes: &self.history.notes,
-            earlier: self.history.epoch.recent(),
+            earlier: &self.earlier,
             screen,
             pointer,
             space: self.space,
@@ -329,12 +442,12 @@ impl<'a, C: Codec> Job<'a, C> {
             Prompt {
                 script: system,
                 reference: &reference,
-                relaxed: false,
+                ..Prompt::default()
             },
             request,
             self.seen.as_ref().map(|seen| (seen.screen, self.space)),
             self.history.epoch.sending_image(),
-            lines,
+            (Sink::Lines(lines), self.events),
         );
         let mut reader = pin!(reader);
         let mut reading = None;
@@ -342,7 +455,7 @@ impl<'a, C: Codec> Job<'a, C> {
             let mut runner = pin!(self.run_lines(&mut heard));
             loop {
                 tokio::select! {
-                    result = &mut reader, if reading.is_none() => reading = Some(result?),
+                    result = &mut reader, if reading.is_none() => reading = Some(result.map_err(AttemptError::script_failure)?),
                     turn = &mut runner => break turn?,
                 }
             }
@@ -351,7 +464,7 @@ impl<'a, C: Codec> Job<'a, C> {
             Some(reading) => reading,
             // The rest of the reply no longer matters.
             None => match timeout(TRAILING, reader).await {
-                Ok(result) => result?,
+                Ok(result) => result.map_err(AttemptError::script_failure)?,
                 Err(_) => Reading::default(),
             },
         };
@@ -363,7 +476,23 @@ impl<'a, C: Codec> Job<'a, C> {
         heard: &mut mpsc::UnboundedReceiver<Parsed>,
     ) -> Result<Turn, ModelError> {
         let mut turn = Turn::default();
-        while let Some(line) = heard.recv().await {
+        // A slow provider can spend most of its deadline before the first line.
+        // Report the wait once without resetting the provider's own deadline.
+        loop {
+            let line = if turn.commands == 0 {
+                match timeout(Duration::from_secs(8), heard.recv()).await {
+                    Ok(line) => line,
+                    Err(_) => {
+                        self.events
+                            .emit(BrainEvent::Progress("Still waiting for the model…".into()))
+                            .await?;
+                        heard.recv().await
+                    }
+                }
+            } else {
+                heard.recv().await
+            };
+            let Some(line) = line else { break };
             // The model has answered this frame, so its lines may refer to it.
             self.history.epoch.accepted(self.events).await?;
             let command = match line {
@@ -402,9 +531,12 @@ impl<'a, C: Codec> Job<'a, C> {
             match step {
                 Step::Draw(_) => unreachable!("handled above"),
                 Step::Say(text) => {
+                    if text.trim().is_empty() {
+                        continue;
+                    }
                     self.tell(&text).await?;
                     self.confirmed.push(brief(written));
-                    turn.spoken.push(text);
+                    turn.last_spoken = Some(text);
                 }
                 Step::Note(text) => {
                     self.history.notes.push(brief(&text));
@@ -420,7 +552,7 @@ impl<'a, C: Codec> Job<'a, C> {
                     break;
                 }
                 Step::Act(update) => {
-                    self.act(&mut turn, update, written).await?;
+                    self.act(&mut turn, update, written, false).await?;
                     if turn.stopped {
                         break;
                     }
@@ -465,7 +597,7 @@ impl<'a, C: Codec> Job<'a, C> {
             changes: std::mem::take(&mut turn.shapes),
         };
         let drawn = std::mem::take(&mut turn.drawn).join("; ");
-        self.act(turn, update, &drawn).await
+        self.act(turn, update, &drawn, false).await
     }
 
     async fn act(
@@ -473,6 +605,7 @@ impl<'a, C: Codec> Job<'a, C> {
         turn: &mut Turn,
         update: Update,
         written: &str,
+        review: bool,
     ) -> Result<(), ModelError> {
         let points = points(&update);
         let places = points.is_some();
@@ -490,6 +623,17 @@ impl<'a, C: Codec> Job<'a, C> {
             update,
             Update::SceneDelta { .. } | Update::Ready(Action::Clear)
         );
+        let action = !draws && !matches!(update, Update::Ready(Action::Wait(_)));
+        if action {
+            if self.request == Request::Explain {
+                self.refuse(turn, written, "The user asked for an explanation. Answer with say and mark the target without operating the app.");
+                return Ok(());
+            }
+            if let Some(reason) = self.repeats.refuse(&turn.actions, &update) {
+                self.refuse(turn, written, reason);
+                return Ok(());
+            }
+        }
         let settle = match &update {
             Update::Ready(Action::Wait(_) | Action::Clear) | Update::SceneDelta { .. } => {
                 Duration::ZERO
@@ -498,7 +642,12 @@ impl<'a, C: Codec> Job<'a, C> {
             _ => SETTLE,
         };
         let line = brief(written);
-        let outcome = self.perform(update, places).await?;
+        let before = if self.mode != ExecutionMode::DryRun && freefall::check_effect(&update) {
+            self.desk.latest.as_ref().map(|(frame, _)| frame.clone())
+        } else {
+            None
+        };
+        let outcome = self.perform(update.clone(), places, review).await?;
         let note = match outcome {
             ResultMsg::Executed { .. } | ResultMsg::Planned { .. } => None,
             ResultMsg::Verified(evidence) => match evidence.verdict {
@@ -527,7 +676,13 @@ impl<'a, C: Codec> Job<'a, C> {
                 return Err(ModelError::Protocol("Unexpected tool result".into()));
             }
         };
-        turn.settle = settle;
+        if action {
+            turn.actions.push(update);
+            turn.before = before;
+        }
+        if !draws {
+            turn.settle = settle;
+        }
         turn.drew |= draws;
         turn.acted |= !draws;
         self.confirmed.push(match note {
@@ -538,8 +693,18 @@ impl<'a, C: Codec> Job<'a, C> {
     }
 
     /// Send one update and wait for its result and the frame after it.
-    async fn perform(&mut self, update: Update, places: bool) -> Result<ResultMsg, ModelError> {
-        let id = format!("line-{}", self.history.seq + 1);
+    async fn perform(
+        &mut self,
+        update: Update,
+        places: bool,
+        review: bool,
+    ) -> Result<ResultMsg, ModelError> {
+        let prefix = if review {
+            crate::control::FREEFALL_REVIEW
+        } else {
+            "line-"
+        };
+        let id = format!("{prefix}{}", self.history.seq + 1);
         let seen = self.seen.as_ref();
         let scene = Scene {
             observation_id: seen
@@ -633,7 +798,7 @@ impl<'a, C: Codec> Job<'a, C> {
         }
         let look = Update::Ready(Action::Inspect { target: None });
         if let ResultMsg::Failed(reason) | ResultMsg::Nack { reason, .. } =
-            self.perform(look, false).await?
+            self.perform(look, false, false).await?
         {
             tracing::debug!(reason, "No fresh frame for the next turn");
         }
@@ -651,10 +816,11 @@ impl<C: Codec> Client<C> {
         request: &[Value],
         picture: Option<(Screen, &'static str)>,
         sends_image: bool,
-        lines: mpsc::UnboundedSender<Parsed>,
-    ) -> Result<Reading, ModelError> {
+        (sink, events): (Sink, &Events<BrainEvent>),
+    ) -> Result<Reading, AttemptError> {
         let usage = &self.config.usage;
         let mut attempt = 0;
+        let mut recovery: Option<(Instant, AttemptError)> = None;
         loop {
             let (width, height, space) = match picture {
                 Some((screen, space)) => (screen.size.0, screen.size.1, space),
@@ -679,21 +845,43 @@ impl<C: Codec> Client<C> {
                     usage.record_image();
                 }
             };
-            let result = self
-                .stream(ctx, prompt, request, &mut parser, started, |line| {
+            let stream = self.stream(ctx, prompt, request, started, |text| match &sink {
+                Sink::Lines(lines) => {
+                    for parsed in parser.feed(text) {
+                        count += 1;
+                        let _ = lines.send(parsed);
+                    }
+                }
+                Sink::Deltas { tx, .. } => {
                     count += 1;
-                    let _ = lines.send(line);
-                })
-                .await;
+                    let _ = tx.send(text.to_owned());
+                }
+            });
+            let result = match recovery.take() {
+                Some((until, previous)) => match tokio::time::timeout_at(until, stream).await {
+                    Ok(result) => {
+                        recovery = Some((until, previous));
+                        result
+                    }
+                    // The provider went silent on retry. Keep the original cause.
+                    Err(_) => Err(previous.non_retryable()),
+                },
+                None => stream.await,
+            };
             let error = match result {
                 Ok(cut) => {
+                    if !cut && let Sink::Lines(lines) = &sink {
+                        for parsed in parser.flush() {
+                            let _ = lines.send(parsed);
+                        }
+                    }
                     return Ok(Reading {
                         prose: parser.prose,
                         cut,
                     });
                 }
                 Err(error) if count > 0 => {
-                    tracing::warn!("A reply broke off after {count} lines. {}", error.error);
+                    tracing::warn!("A reply broke off after {count} items. {}", error.error);
                     return Ok(Reading {
                         prose: vec![],
                         cut: true,
@@ -702,8 +890,23 @@ impl<C: Codec> Client<C> {
                 Err(error) => error,
             };
             attempt += 1;
+            // A Freefall stream forwards even partial text. Once any was
+            // delivered the cut-off branch above precludes failover or replay.
+            if let Sink::Deltas { has_backups, .. } = &sink
+                && (error.retry == Retry::Limited
+                    || (*has_backups
+                        && (matches!(error.retry, Retry::Unreachable | Retry::Unavailable)
+                            || matches!(error.error, ModelError::DeadlineExceeded))))
+            {
+                return Err(error);
+            }
             if C::RELAXES && !prompt.relaxed && error.status == Some(400) {
                 prompt.relaxed = true;
+                events
+                    .emit(BrainEvent::Progress(
+                        "Retrying with simpler model settings…".into(),
+                    ))
+                    .await?;
                 continue;
             }
             let local = self.config.transport.local();
@@ -715,18 +918,38 @@ impl<C: Codec> Client<C> {
                 (_, retry) => retry.patient_delay(attempt),
             };
             let Some(delay) = delay else {
-                return Err(error.error);
+                return Err(error);
             };
             let delay = delay.max(error.retry_after.unwrap_or_default());
-            if delay > MAX_RETRY_AFTER {
-                return Err(error.error);
+            let now = Instant::now();
+            let until = recovery
+                .as_ref()
+                .map_or(now + RECOVERY_WINDOW, |(until, _)| *until);
+            if delay >= until.saturating_duration_since(now) {
+                return Err(error);
             }
             tracing::warn!(
                 attempt,
                 "Model request failed. Trying again. {}",
                 error.error
             );
+            if error.retry == Retry::Unavailable
+                || matches!(error.error, ModelError::DeadlineExceeded)
+            {
+                prompt.buffered = true;
+            }
+            let message = match error.retry {
+                Retry::Limited => "Provider rate limit reached. Retrying…",
+                Retry::Unavailable => "Provider unavailable. Retrying…",
+                Retry::Unreachable => "Reconnecting to the provider…",
+                Retry::Never => "Model timed out. Retrying…",
+            };
+            events.emit(BrainEvent::Progress(message.into())).await?;
             sleep(delay).await;
+            if Instant::now() >= until {
+                return Err(error);
+            }
+            recovery = Some((until, error));
         }
     }
 
@@ -736,9 +959,8 @@ impl<C: Codec> Client<C> {
         ctx: &Ctx,
         prompt: Prompt<'_>,
         request: &[Value],
-        parser: &mut LineParser,
         started: impl Fn(),
-        mut line: impl FnMut(Parsed),
+        mut delta: impl FnMut(&str),
     ) -> Result<bool, AttemptError> {
         let config = &self.config;
         let begun = Instant::now();
@@ -756,7 +978,6 @@ impl<C: Codec> Client<C> {
         let mut reply = C::Reply::default();
         let mut completed = false;
         let mut read = 0;
-        let mut lines = 0;
         while let Some(record) = wire.next().await? {
             if completed {
                 continue;
@@ -766,15 +987,14 @@ impl<C: Codec> Client<C> {
             let text = C::text(&reply);
             if let Some(from) = after_thoughts(text) {
                 let from = from.max(read);
-                for parsed in parser.feed(&text[from..]) {
-                    if lines == 0 {
+                if from < text.len() {
+                    if read == 0 {
                         tracing::debug!(
-                            first_line_ms = begun.elapsed().as_millis(),
-                            "First command line"
+                            first_text_ms = begun.elapsed().as_millis(),
+                            "First model text"
                         );
                     }
-                    lines += 1;
-                    line(parsed);
+                    delta(&text[from..]);
                 }
                 read = text.len();
             }
@@ -784,12 +1004,7 @@ impl<C: Codec> Client<C> {
         }
         let answered = !C::text(&reply).trim().is_empty();
         match self.codec.finish(reply, completed, wire.records.done) {
-            Ok(_) => {
-                for parsed in parser.flush() {
-                    line(parsed);
-                }
-                Ok(false)
-            }
+            Ok(_) => Ok(false),
             // The last line may be half a line. Never run it.
             Err(_) if answered => Ok(true),
             Err(_) if completed => Ok(false),

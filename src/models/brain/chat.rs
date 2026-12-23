@@ -269,6 +269,11 @@ impl Codec for Protocol {
                 disable_thinking,
                 effort,
             } => {
+                // Without a cap OpenRouter may reserve the model's full
+                // output window, even for a short Freefall action.
+                if cfg.engine == crate::config::Engine::Freefall && cfg.transport.openrouter() {
+                    payload["max_tokens"] = json!(1024);
+                }
                 if *disable_thinking {
                     payload["chat_template_kwargs"] = json!({"enable_thinking":false});
                 }

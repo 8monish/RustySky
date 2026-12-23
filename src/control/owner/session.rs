@@ -175,6 +175,7 @@ impl Owner {
         if matches!(self.status.state, Terminated | Paused | Editing) {
             self.authority.reactivate();
             self.progress = gate::ProgressGuard::default();
+            self.edit_history = None;
             // The words belonged to the job that stopped.
             self.reply = super::dialogue::ReplyCard::default();
             self.status.state = Ready;
@@ -310,6 +311,17 @@ impl Owner {
             self.voice_grant = None;
         }
         let leaving_running = self.status.state == Running && state == Listening;
+        self.edit_history = if state == Editing
+            && self.status.state == Running
+            && !self.instant_turn
+            && matches!(
+                self.command_origin,
+                Some(CommandOrigin::LocalText | CommandOrigin::CommittedSpeech)
+            ) {
+            self.hud_command.clone()
+        } else {
+            None
+        };
         self.overlay.invalidate_feedback(self.status.generation_id);
         self.retire_generation();
         self.status.scene_revision += 1;

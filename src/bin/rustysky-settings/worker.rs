@@ -9,7 +9,8 @@ use std::{
 
 use rustysky::{
     config::{
-        AppConfig, CredentialsStore, EnvFileStore, MemoryStore, ProviderConfig, default_config_dir,
+        AppConfig, CredentialsStore, EnvFileStore, MemorySnapshot, MemoryStore, ProviderConfig,
+        default_config_dir,
         persist::{PreferencesPatch, save_preferences, save_runtime_settings_patch},
     },
     connect::HostKind,
@@ -31,9 +32,12 @@ pub enum Job {
     KeyStatus(Role, ProviderConfig),
     FindModels(Role, ProviderConfig, String),
     SaveModel(Role, Option<(String, ProviderConfig)>, String),
+    SaveFallback(String, ProviderConfig, String),
     Preferences(PreferencesPatch),
     Live(RuntimeSettingsPatch),
     Connect(usize, bool),
+    ReadMemory,
+    SaveMemory(MemorySnapshot),
     ResetMemory,
     Restart,
 }
@@ -44,6 +48,7 @@ pub enum Done {
     Hosts([bool; HOSTS.len()]),
     Key(Role, KeyStatus),
     Models(Role, Vec<String>),
+    Memory(Option<MemorySnapshot>),
     Notice(String),
     Failed(String),
     /// The running agent still uses the previous configuration.
@@ -134,6 +139,11 @@ impl Worker {
                 self.tell(Done::Config(Box::new(app)));
                 self.applied_next_start("Saved");
             }
+            Job::SaveFallback(name, provider, key) => {
+                let app = model::save_fallback(&self.path, &self.store, name, provider, &key)?;
+                self.tell(Done::Config(Box::new(app)));
+                self.applied_next_start("Fallback saved");
+            }
             Job::Preferences(patch) => {
                 let app = save_preferences(&self.path, &patch).map_err(|e| e.to_string())?;
                 self.tell(Done::Config(Box::new(app)));
@@ -141,16 +151,41 @@ impl Worker {
             }
             Job::Live(patch) => self.live(patch)?,
             Job::Connect(host, on) => self.connect(host, on)?,
-            Job::ResetMemory => {
+            Job::ReadMemory | Job::SaveMemory(_) | Job::ResetMemory => {
                 let root = default_config_dir().ok_or("Home directory unavailable")?;
                 let app = model::load(&self.path)?;
                 let store =
                     MemoryStore::new(root, &app.memory.profile).map_err(|e| e.to_string())?;
+                let (draft, notice) = match job {
+                    Job::SaveMemory(draft) => (draft, "Memory saved"),
+                    Job::ResetMemory => {
+                        let mut draft = store.load().map_err(|e| e.to_string())?;
+                        draft.text.clear();
+                        (draft, "Memory cleared")
+                    }
+                    _ => {
+                        self.tell(Done::Memory(Some(store.load().map_err(|e| e.to_string())?)));
+                        return Ok(());
+                    }
+                };
+                if draft.profile != app.memory.profile {
+                    return Err("Memory profile changed. Reopen the editor.".into());
+                }
                 store
-                    .load()
-                    .and_then(|old| store.replace(old.revision, ""))
+                    .replace(draft.revision, draft.text.trim())
                     .map_err(|e| e.to_string())?;
-                self.applied_next_start("Memory cleared");
+                self.tell(Done::Memory(None));
+                if app.memory.enabled
+                    && self.running()
+                    && !matches!(self.request(IpcRequest::MemoryReload), Some(IpcResponse::Memory { profile, .. }) if profile == draft.profile)
+                {
+                    self.tell(Done::NeedsRestart);
+                    self.tell(Done::Notice(format!(
+                        "{notice}. Restart to refresh the active session."
+                    )));
+                } else {
+                    self.tell(Done::Notice(notice.into()));
+                }
             }
             Job::Restart => self.restart()?,
         }

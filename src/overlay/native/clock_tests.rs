@@ -86,6 +86,45 @@ fn hud(pill: PillState) -> Hud<Display> {
 }
 
 #[tokio::test(start_paused = true)]
+async fn sky_settles_between_interactions_without_reuploading_the_canvas() {
+    let mut h = Hud::with_options(
+        Display::default(),
+        Events::default(),
+        HudOptions {
+            style: HudStyle::Sky,
+            ..Default::default()
+        },
+        Shared::default(),
+    );
+    h.present_ready().unwrap();
+    assert_eq!(
+        h.wait_duration(Instant::now()),
+        Some(Duration::from_millis(16))
+    );
+    for _ in 0..46 {
+        advance(Duration::from_millis(16)).await;
+        h.poll().unwrap();
+    }
+    assert_eq!(h.wait_duration(Instant::now()), None);
+    let frames = h.windows.frames.len();
+    let bounds = h.layout.as_ref().unwrap().bounds;
+    advance(Duration::from_secs(60)).await;
+    h.poll().unwrap();
+    assert_eq!(h.windows.frames.len(), frames);
+    h.windows
+        .inputs
+        .push(UiInput::Motion(bounds.x + 25, bounds.y + 25));
+    h.poll().unwrap();
+    for _ in 0..46 {
+        advance(Duration::from_millis(16)).await;
+        h.poll().unwrap();
+    }
+    assert!(h.windows.frames.len() > frames);
+    assert_eq!(h.wait_duration(Instant::now()), None);
+    assert_eq!(h.windows.canvases, 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn settled_minute_has_no_deadline_or_upload_even_with_backend_polls() {
     let mut h = hud(PillState::Ready);
     assert_eq!(

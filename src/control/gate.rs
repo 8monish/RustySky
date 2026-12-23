@@ -95,7 +95,7 @@ pub(super) fn progressed_for(is_move: bool, before: &Observation, after: &Observ
     progressed(before, after)
 }
 
-pub(super) fn progressed(before: &Observation, after: &Observation) -> bool {
+pub(crate) fn progressed(before: &Observation, after: &Observation) -> bool {
     use crate::frame::{FrameGate, OsDelta, RoiComparison};
     // FrameGate owns the 256x160 signatures. Check actual pixels as well:
     // a caret can change a bin, and a small edit can vanish in its average.

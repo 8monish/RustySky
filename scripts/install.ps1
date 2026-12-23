@@ -33,6 +33,14 @@ try {
 
     $unpacked = Join-Path $stage 'unpacked'
     Expand-Archive -LiteralPath $archive -DestinationPath $unpacked
+    # Older release ZIPs contain only the executables and license material.
+    $source = Join-Path $unpacked 'engine\freefall'
+    $plannerFiles = @()
+    if (Test-Path -LiteralPath $source -PathType Container) {
+        $plannerFiles = foreach ($name in 'bridge.py', 'setup.py', 'requirements.txt', 'upstream.zip', 'README.md') {
+            Get-Item -LiteralPath (Join-Path $source $name)
+        }
+    }
     foreach ($program in 'rustysky-app.exe', 'rustysky-settings.exe', 'rustysky.exe') {
         $files = @(Get-ChildItem -LiteralPath $unpacked -Recurse -File -Filter $program)
         if ($files.Count -ne 1 -or $files[0].Length -eq 0) {
@@ -45,6 +53,15 @@ try {
             [IO.File]::Move($files[0].FullName, $destination)
         }
         Write-Output "Installed $destination"
+    }
+    if ($plannerFiles.Count -gt 0) {
+        $planner = [IO.Directory]::CreateDirectory((Join-Path $bin 'engine\freefall')).FullName
+        foreach ($file in $plannerFiles) {
+            Copy-Item -LiteralPath $file.FullName -Destination $planner -Force
+        }
+        $setup = Join-Path $planner 'setup.py'
+        Write-Output 'Use Python 3.11 or newer to set up or refresh the local Freefall planner.'
+        Write-Output ('py -3 -I "' + $setup + '"')
     }
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force

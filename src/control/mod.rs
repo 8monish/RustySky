@@ -13,10 +13,14 @@ pub mod block;
 mod canvas;
 pub mod claim;
 mod gate;
+pub(crate) use gate::progressed;
 mod instant;
 mod motion;
 mod native;
 mod owner;
+
+/// Only raises the review floor. The host checks every command independently.
+pub(crate) const FREEFALL_REVIEW: &str = "freefall-review-";
 pub mod validation;
 mod work;
 
@@ -37,6 +41,12 @@ use crate::desktop::{
 use crate::host::{PostAction, SubmitOptions};
 use crate::models::{ModelBundle, ModelError, Target, Verdict};
 use crate::overlay::{ConfirmPreview, HudTarget, Overlay, OverlayError, OverlayShape};
+
+// Bound only while opening the stream for an explicit edit. The old request is
+// reference text, never another BrainInput or a source of execution authority.
+tokio::task_local! {
+    pub(crate) static INTERRUPTED_REQUEST: Option<Arc<str>>;
+}
 
 /// Larger values are more cautious. Combining restrictions uses `max`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

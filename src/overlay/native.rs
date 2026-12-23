@@ -1310,12 +1310,23 @@ impl<S: Surfaces> Hud<S> {
             }
         }
         let now = Instant::now();
+        if self.live
+            && !self.retired
+            && self.context.presentation == HudPresentation::None
+            && let Some(sky) = &mut layout.sky
+        {
+            sky.appear(
+                self.layout.as_ref().and_then(|l| l.sky.as_ref()),
+                self.scene.as_ref().is_none_or(|old| old.pill != scene.pill),
+                now.saturating_duration_since(self.clock).as_secs_f32(),
+            );
+        }
         self.countdown = scene.pill.countdown(now);
         self.transient = transient;
         self.workspace = workspace;
         self.layout = Some(layout);
         self.scene = Some(scene);
-        self.next_frame = now + FRAME;
+        self.next_frame = now + self.frame_interval();
         let upload_canvas = full || self.deferred || self.windows.take_canvas_reset();
         // The retained pixels may already differ from the server's copy.
         // Clear this flag only once the entire presentation has succeeded.
@@ -1452,7 +1463,7 @@ impl<S: Surfaces> Hud<S> {
         if repaint && !compact {
             layout.muted = self.chrome.model.settings.muted;
             if let Some(sky) = &mut layout.sky {
-                sky.clock = now.saturating_duration_since(self.clock).as_secs_f32();
+                sky.advance(now.saturating_duration_since(self.clock).as_secs_f32());
             }
             let reflow = *state == PillState::Listening && layout.card.is_none() && !moving;
             if reflow {
@@ -1808,6 +1819,23 @@ impl<S: Surfaces> Hud<S> {
                 }
                 (input, _) => (input, None),
             };
+            if active && self.live && self.context.presentation == HudPresentation::None {
+                let layout = self.layout.as_mut().unwrap();
+                let hover = match input {
+                    UiInput::Motion(x, y) => Some(Some(layout.local_point((x, y)))),
+                    UiInput::Leave | UiInput::FocusLost => Some(None),
+                    _ => None,
+                };
+                if let (Some(point), Some(sky)) = (hover, &mut layout.sky)
+                    && sky.hover(
+                        point,
+                        now.saturating_duration_since(self.clock).as_secs_f32(),
+                    )
+                {
+                    // Coalesce motion events. Draw at most once per frame.
+                    self.next_frame = self.next_frame.min(now + self.frame_interval());
+                }
+            }
             match input {
                 UiInput::Redraw => {
                     // A scale change invalidates pointer coordinates, not the
@@ -2092,15 +2120,34 @@ impl<S: Surfaces> Hud<S> {
         wait
     }
 
-    /// Sky marks move only while the agent listens or works. A resting bar
-    /// costs nothing: the worker sleeps until the next message.
+    /// Use a quicker cadence only during a short spring transition.
+    fn frame_interval(&self) -> Duration {
+        if self
+            .layout
+            .as_ref()
+            .and_then(|l| l.sky.as_ref())
+            .is_some_and(sky::Sky::transitioning)
+        {
+            Duration::from_millis(16)
+        } else {
+            FRAME
+        }
+    }
+
+    /// Once the springs settle, a resting bar sleeps until the next message.
     fn sky_moving(&self) -> bool {
         self.live
             && !self.retired
-            && self.layout.as_ref().is_some_and(|l| l.sky.is_some())
-            && self.scene.as_ref().is_some_and(|scene| {
-                matches!(scene.pill, PillState::Listening | PillState::Running)
-            })
+            && self
+                .layout
+                .as_ref()
+                .and_then(|l| l.sky.as_ref())
+                .is_some_and(|sky| {
+                    sky.transitioning()
+                        || self.scene.as_ref().is_some_and(|scene| {
+                            matches!(scene.pill, PillState::Listening | PillState::Running)
+                        })
+                })
     }
 
     fn refresh(
@@ -2126,7 +2173,7 @@ impl<S: Surfaces> Hud<S> {
                 .is_some_and(|at| at <= now);
         if tick || pending {
             if tick {
-                self.next_frame = now + FRAME;
+                self.next_frame = now + self.frame_interval();
             }
             let changed = self.accept_pending(self.context.generation_id);
             if changed

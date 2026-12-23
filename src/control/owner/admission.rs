@@ -60,6 +60,7 @@ pub enum AdmissionDecision {
 
 pub(super) struct SafetyAdmission {
     pub review_id: u64,
+    pub requested: bool,
     pub repeated: bool,
     pub visual_context: bool,
 }
@@ -115,7 +116,8 @@ impl SafetyAdmission {
         } else {
             None
         };
-        let floor = if mode == ExecutionMode::StepConfirm
+        let floor = if self.requested
+            || mode == ExecutionMode::StepConfirm
             || matches!(entry, Some(TextEntryEvidence::UnknownFocus { .. }))
         {
             true

@@ -197,6 +197,7 @@ pub(super) const RETRY_ALLOWANCE: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub(super) struct ReplyCard {
     asked: Option<Arc<str>>,
+    progress: Option<Arc<str>>,
     text: String,
     /// An action followed, so the next words replace these.
     closed: bool,
@@ -225,6 +226,7 @@ impl ReplyCard {
     }
 
     fn push(&mut self, delta: &str) {
+        self.progress = None;
         if std::mem::take(&mut self.closed) {
             self.text.clear();
         }
@@ -233,10 +235,12 @@ impl ReplyCard {
     }
 
     fn close(&mut self) {
+        self.progress = None;
         self.closed = true;
     }
 
     pub fn settle(&mut self) {
+        self.progress = None;
         let chars = self.text.trim().chars().count() as u64;
         self.until = (chars > 0 || self.asked.is_some()).then(|| {
             Instant::now() + Duration::from_millis(5_000 + 55 * chars).min(Duration::from_secs(30))
@@ -247,6 +251,11 @@ impl ReplyCard {
         let chat = Chat {
             asked: self.asked.clone(),
             said: clipped(&self.text, Self::MAX_CHARS),
+            progress: if problem.is_none() {
+                self.progress.clone()
+            } else {
+                None
+            },
             problem: problem.and_then(|text| clipped(text, Self::MAX_PROBLEM)),
         };
         (chat != Chat::default()).then_some(chat)
@@ -434,9 +443,9 @@ impl Dialogue {
                             update: Update::Ready(Action::Stop),
                             ..
                         } => reviewing,
-                        BrainEvent::Update { .. } | BrainEvent::TextDelta(_) => {
-                            busy || !self.deferred.is_empty()
-                        }
+                        BrainEvent::Update { .. }
+                        | BrainEvent::TextDelta(_)
+                        | BrainEvent::Progress(_) => busy || !self.deferred.is_empty(),
                         BrainEvent::Audio(_) => reviewing || has_deferred_audio,
                         BrainEvent::Finished
                         | BrainEvent::EpochStarted { .. }
@@ -623,29 +632,8 @@ impl ControlHandle {
             || (origin.can_remember() && RememberIntent::parse(text).is_some())
             || (origin == CommandOrigin::CommittedSpeech && dictation(text).is_some())
             || instant::parse(text).is_some()
-            || browser_candidate(text)
+            || instant::browser_candidate(text)
     }
-}
-
-// Only these local phrases need foreground evidence before we know whether
-// a Brain is required. The actual shortcut still comes from parse_browser.
-fn browser_candidate(text: &str) -> bool {
-    if text.trim().chars().count() > 80 {
-        return false;
-    }
-    let phrase = text
-        .split_ascii_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase();
-    let phrase = phrase.trim_end_matches(['.', '!', '。', '！']);
-    matches!(phrase, "next tab" | "下一个标签页")
-        || matches!(phrase, "previous tab" | "prev tab" | "上一个标签页")
-        || matches!(phrase, "select all" | "全选")
-        || matches!(phrase, "reload" | "refresh" | "刷新" | "刷新页面")
-        || matches!(phrase, "back" | "go back" | "后退" | "返回上一页")
-        || matches!(phrase, "forward" | "go forward" | "前进")
-        || matches!(phrase, "find" | "查找" | "页内查找")
 }
 
 struct RememberIntent<'a>(&'a str);
@@ -882,7 +870,7 @@ impl Owner {
             if caps.capture
                 && caps.input_injection
                 && self.browser_check.is_none()
-                && browser_candidate(&text)
+                && instant::browser_candidate(&text)
             {
                 // A shortcut needs live focus. Keep the check cancellable and
                 // leave the client's observation and current Turn untouched.
@@ -951,11 +939,17 @@ impl Owner {
             return;
         };
         self.hud_command = Some(Arc::from(text));
-        self.reply = ReplyCard::default();
+        self.reply = if matches!(update, Update::Ready(Action::Text(_))) {
+            // Do not echo dictated content on the screen.
+            ReplyCard::default()
+        } else {
+            ReplyCard::new(self.hud_command.as_deref())
+        };
         self.submit_instant(update, reply).await;
     }
 
     pub(super) async fn submit_instant(&mut self, update: Update, reply: Option<Reply<()>>) {
+        self.edit_history = None;
         self.instant_turn = true;
         self.submit(
             Envelope {
@@ -1061,7 +1055,9 @@ impl Owner {
         });
         let still_enabled = self.still_enabled();
         let events = brain::STILL_EXPORT.sync_scope(still_enabled, || {
-            self.models.brain.open(ctx, inputs.boxed())
+            INTERRUPTED_REQUEST.sync_scope(self.edit_history.take(), || {
+                self.models.brain.open(ctx, inputs.boxed())
+            })
         });
         Dialogue {
             still_enabled,
@@ -1226,6 +1222,29 @@ impl Owner {
         }
         if let Ok(ResultMsg::Executed { timings, .. }) = &mut result {
             timings.queued = reply.queued;
+        }
+        if self.instant_turn
+            && reply.caller.is_none()
+            && self.pending.is_none()
+            && self.reply.asked.is_some()
+        {
+            let message = match &result {
+                Ok(ResultMsg::Planned { .. }) => "Preview only. No input sent.",
+                Ok(
+                    ResultMsg::Verified(Evidence {
+                        verdict: Verdict::Confirmed { .. },
+                        ..
+                    })
+                    | ResultMsg::Executed { .. },
+                ) => "Done.",
+                Ok(ResultMsg::AppliedUnverified { .. } | ResultMsg::Verified(_)) => {
+                    "Input sent. I couldn't verify the result."
+                }
+                Ok(ResultMsg::Failed(reason) | ResultMsg::Nack { reason, .. }) => reason,
+                Err(error) => &error.to_string(),
+                _ => "",
+            };
+            self.reply.push(message);
         }
         if reply.tool.is_some() {
             self.renew_step();
@@ -1534,6 +1553,14 @@ impl Owner {
                 });
                 if brain.deferred.len() != queued {
                     self.deferred_withdrawn();
+                }
+            }
+            BrainEvent::Progress(status) => {
+                if self.status.state == Running && self.pending.is_none() {
+                    self.reply.progress = clipped(&status, 120);
+                    if let Err(error) = self.present().await {
+                        self.report_error(error);
+                    }
                 }
             }
             BrainEvent::TextDelta(text) => {

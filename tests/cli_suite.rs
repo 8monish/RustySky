@@ -2007,7 +2007,8 @@ endpoint = "http://{}/v1"
         let mut body = vec![0; size.unwrap()];
         client.read_exact(&mut body).await.unwrap();
         let request: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(request["messages"][0]["content"], "hello");
+        let asked = request["messages"][1]["content"].to_string();
+        assert!(asked.contains("Task: hello"), "{asked}");
         let stream = concat!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
             "data: {\"choices\":[{\"delta\":{\"content\":\"I am \"}}]}\n\n",

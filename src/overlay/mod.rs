@@ -171,6 +171,7 @@ pub enum CaptureStrategy {
 pub struct Chat {
     pub asked: Option<std::sync::Arc<str>>,
     pub said: Option<std::sync::Arc<str>>,
+    pub progress: Option<std::sync::Arc<str>>,
     /// Why the job stopped before it was done.
     pub problem: Option<std::sync::Arc<str>>,
 }

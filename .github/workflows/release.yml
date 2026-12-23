@@ -71,6 +71,7 @@ jobs:
         run: |
           tar -czf "dist/rustysky-${{ matrix.target }}.tar.gz" \
             LICENSE-MIT LICENSE-APACHE NOTICE THIRD_PARTY_LICENSES \
+            engine/freefall/{bridge.py,setup.py,requirements.txt,upstream.zip,README.md} \
             -C "$PROGRAMS" rustysky rustysky-app rustysky-settings
 
       - name: Make the archive and the installer
@@ -88,8 +89,14 @@ jobs:
               throw "$program needs the C++ runtime"
             }
           }
+          # Stage only the planner and its installer. A venv is machine-specific.
+          $engine = Join-Path $env:RUNNER_TEMP ([IO.Path]::GetRandomFileName()) 'engine'
+          $planner = New-Item -ItemType Directory -Path (Join-Path $engine 'freefall') -Force
+          foreach ($name in 'bridge.py', 'setup.py', 'requirements.txt', 'upstream.zip', 'README.md') {
+            Copy-Item -LiteralPath "engine/freefall/$name" -Destination $planner.FullName
+          }
           Compress-Archive -DestinationPath dist/rustysky-${{ matrix.target }}.zip -Path ($programs +
-            'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'THIRD_PARTY_LICENSES')
+            'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE', 'THIRD_PARTY_LICENSES', $engine)
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp /DVersion=$env:VERSION `
             "/DPrograms=$((Resolve-Path $env:PROGRAMS).Path)" packaging\windows\rustysky.iss
           if ($LASTEXITCODE) { throw 'The installer was not built' }

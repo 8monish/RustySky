@@ -96,6 +96,8 @@ pub fn save_runtime_settings_patch(path: &Path, p: &RuntimeSettingsPatch) -> io:
 /// Preferences outside the live settings. They apply to the next start.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PreferencesPatch {
+    pub engine: Option<super::Engine>,
+    pub freefall_fallbacks: Option<Vec<RoleRoute>>,
     pub hotkey: Option<String>,
     pub instructions: Option<String>,
     pub memory_enabled: Option<bool>,
@@ -120,6 +122,12 @@ pub fn save_preferences(path: &Path, p: &PreferencesPatch) -> io::Result<AppConf
             "Run `rustysky config migrate --preview` before editing legacy configuration",
         ));
     }
+    if let Some(routes) = &p.freefall_fallbacks {
+        write_fallbacks(&mut doc, routes)?;
+    }
+    if let Some(engine) = p.engine {
+        field(&mut doc, "control", "engine", engine)?;
+    }
     if let Some(hotkey) = &p.hotkey {
         field(&mut doc, "ui", "hotkey", hotkey)?;
     }
@@ -134,6 +142,28 @@ pub fn save_preferences(path: &Path, p: &PreferencesPatch) -> io::Result<AppConf
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
     credentials::replace(path, output.as_bytes())?;
     Ok(updated)
+}
+
+fn write_fallbacks(doc: &mut DocumentMut, routes: &[RoleRoute]) -> io::Result<()> {
+    let control = doc
+        .entry("control")
+        .or_insert(Item::Table(Table::new()))
+        .as_table_like_mut()
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let mut values = toml_edit::Array::new();
+    for route in routes {
+        match route {
+            RoleRoute::Named(name) => values.push(name.as_str()),
+            RoleRoute::WithModel { provider, model } => {
+                let mut entry = InlineTable::new();
+                entry.insert("provider", Value::from(provider.as_str()));
+                entry.insert("model", Value::from(model.as_str()));
+                values.push(entry);
+            }
+        }
+    }
+    control.insert("freefall_fallbacks", Item::Value(Value::Array(values)));
+    Ok(())
 }
 
 fn valid_provider_name(name: &str) -> bool {
@@ -304,6 +334,17 @@ pub fn save_model_edit(path: &Path, edit: ModelEdit) -> io::Result<AppConfig> {
                 providers.insert(&name, Item::Table(table));
             }
             if original != name {
+                let mut fallbacks = current.control.freefall_fallbacks.clone();
+                for route in &mut fallbacks {
+                    let (RoleRoute::Named(provider) | RoleRoute::WithModel { provider, .. }) =
+                        route;
+                    if *provider == original {
+                        provider.clone_from(&name);
+                    }
+                }
+                if fallbacks != current.control.freefall_fallbacks {
+                    write_fallbacks(&mut doc, &fallbacks)?;
+                }
                 let mut renamed = Vec::new();
                 for (role, route) in current.routing.iter() {
                     if route.provider() == original {
@@ -334,6 +375,17 @@ pub fn save_model_edit(path: &Path, edit: ModelEdit) -> io::Result<AppConfig> {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
                     "Provider does not exist",
+                ));
+            }
+            if current
+                .control
+                .freefall_fallbacks
+                .iter()
+                .any(|route| route.provider() == name)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Remove this provider from Freefall fallbacks first",
                 ));
             }
             if current
@@ -447,12 +499,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("rustysky.toml");
         let patch = PreferencesPatch {
+            engine: Some(crate::config::Engine::Freefall),
+            freefall_fallbacks: None,
             hotkey: Some("Ctrl+Alt+K".into()),
             instructions: Some("Answer in \"plain\" words.\nBe brief.".into()),
             memory_enabled: Some(true),
         };
         // The first save creates the file.
         let saved = save_preferences(&path, &patch).unwrap();
+        assert_eq!(saved.control.engine, crate::config::Engine::Freefall);
         assert_eq!(saved.ui.hotkey.as_deref(), Some("Ctrl+Alt+K"));
         assert_eq!(saved.memory.instructions, patch.instructions);
         assert!(saved.memory.enabled);

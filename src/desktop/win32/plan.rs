@@ -360,7 +360,13 @@ pub fn pick_launch_window<'a>(
     windows: &'a [FocusCandidate],
     target: &str,
 ) -> Result<FocusMatch<'a>, DesktopError> {
-    let exe = match app_target(target)? {
+    let requested = app_target(target)?;
+    // Windows Calculator hands off to its packaged app. Keep literal paths
+    // strict: an unrelated C:\Apps\calc.exe should only match calc.exe.
+    let calculator = matches!(&requested, AppTarget::Name(name) if
+        name.eq_ignore_ascii_case("calc") || name.eq_ignore_ascii_case("calc.exe")
+        || name.eq_ignore_ascii_case("Calculator"));
+    let exe = match requested {
         AppTarget::Executable(path) => executable_basename(path),
         AppTarget::Name(name) => executable_name(name),
     };
@@ -370,10 +376,10 @@ pub fn pick_launch_window<'a>(
     let matches = windows
         .iter()
         .filter(|window| {
-            window
-                .app
-                .as_deref()
-                .is_some_and(|app| app.eq_ignore_ascii_case(&exe))
+            window.app.as_deref().is_some_and(|app| {
+                app.eq_ignore_ascii_case(&exe)
+                    || (calculator && app.eq_ignore_ascii_case("CalculatorApp.exe"))
+            })
         })
         .collect();
     Ok(FocusMatch::from_candidates(matches))
@@ -594,6 +600,39 @@ mod tests {
         assert!(is_extended_key(0x5b, 0xe05b));
         assert!(!is_extended_key(0x66, 0x004d));
         assert!(!is_extended_key(0x0d, 0x001c));
+    }
+
+    #[test]
+    fn calculator_alias_is_process_only_and_requires_one_window() {
+        let window = |app: &str| FocusCandidate {
+            id: app.into(),
+            title: "Calculator".into(),
+            app: Some(app.into()),
+            class: None,
+        };
+        let windows = [
+            window("editor.exe"),
+            window("CalculatorApp.exe"),
+            window("calc.exe"),
+        ];
+        for name in ["calculator", "CALC", "calc.exe"] {
+            assert_eq!(
+                pick_launch_window(&windows[..1], name).unwrap(),
+                FocusMatch::None
+            );
+            assert_eq!(
+                pick_launch_window(&windows[..2], name).unwrap(),
+                FocusMatch::Unique(&windows[1])
+            );
+        }
+        assert!(matches!(
+            pick_launch_window(&windows, "calc").unwrap(),
+            FocusMatch::Ambiguous(_)
+        ));
+        assert_eq!(
+            pick_launch_window(&windows, r"C:\Apps\calc.exe").unwrap(),
+            FocusMatch::Unique(&windows[2])
+        );
     }
 
     #[test]

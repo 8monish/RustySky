@@ -236,6 +236,10 @@ impl Transport {
         self.request(self.url(path))
     }
 
+    pub(in crate::models) fn openrouter(&self) -> bool {
+        self.base.host_str() == Some("openrouter.ai")
+    }
+
     fn request(&self, url: String) -> RequestBuilder {
         let mut request = self.client.post(url).headers(self.headers.clone());
         for (name, value) in self.public_http_headers.iter() {
@@ -410,27 +414,48 @@ fn check_error(value: &Value, prefix: &str) -> Result<(), ModelError> {
     Err(ModelError::Protocol(provider_message(prefix, error)))
 }
 
-async fn http_error(response: reqwest::Response) -> ModelError {
+async fn http_error(response: reqwest::Response) -> AttemptError {
     let code = response.status().as_u16();
     let status = format!("HTTP {code}");
+    let mut failure = AttemptError {
+        error: ModelError::Transport(status.clone()),
+        retry: Retry::status(code.into()),
+        status: Some(code),
+        retry_after: response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok()?.trim().parse().ok())
+            .map(Duration::from_secs),
+        daily: false,
+        tier_unavailable: false,
+    };
     // The transcription streaming probe matches these exact strings to retry.
     if matches!(code, 400 | 422 | 501) && response.url().path().ends_with("/audio/transcriptions") {
-        return ModelError::Transport(status);
+        return failure;
     }
     let mut body = Vec::new();
     let mut reader = response
         .bytes_stream()
         .map_err(io::Error::other)
         .into_async_read()
-        .take(4096);
+        // Google places RetryInfo after a potentially long quota explanation.
+        // Preserve the normal 4 KiB limit for public error labels.
+        .take(if code == 429 { 16384 } else { 4096 });
     if reader.read_to_end(&mut body).await.is_ok()
         && let Ok(value) = trace::json("http_error", None, body.len(), || {
             serde_json::from_slice(&body)
         })
     {
-        return ModelError::Transport(provider_message(&status, &value["error"]));
+        let item = value
+            .as_array()
+            .and_then(|items| items.first())
+            .unwrap_or(&value);
+        if body.len() <= 4096 {
+            failure.error = ModelError::Transport(provider_message(&status, &item["error"]));
+        }
+        failure.quota_details(&item["error"]);
     }
-    ModelError::Transport(status)
+    failure
 }
 
 fn ws_error(_: WsError) -> ModelError {
@@ -559,7 +584,7 @@ impl Retry {
     pub fn patient_delay(self, attempt: usize) -> Option<Duration> {
         let waits: &[u64] = match self {
             Self::Never => &[],
-            Self::Limited | Self::Unavailable => &[500, 1500, 4000, 8000],
+            Self::Limited | Self::Unavailable => &[500, 1500, 4000],
             Self::Unreachable => &[1000, 3000],
         };
         waits
@@ -576,6 +601,8 @@ pub(in crate::models) struct AttemptError {
     pub status: Option<u16>,
     /// How long the server asked us to wait.
     pub retry_after: Option<Duration>,
+    pub daily: bool,
+    pub tier_unavailable: bool,
 }
 
 impl From<ModelError> for AttemptError {
@@ -585,11 +612,74 @@ impl From<ModelError> for AttemptError {
             retry: Retry::Never,
             status: None,
             retry_after: None,
+            daily: false,
+            tier_unavailable: false,
         }
     }
 }
 
 impl AttemptError {
+    // Gemini frequently sends RetryInfo in the JSON body without Retry-After.
+    // Extract only the timing and quota category, never the raw error message.
+    fn quota_details(&mut self, error: &Value) {
+        // A generic 403 (including a policy refusal) must never trigger
+        // another provider. Only recognize Google's specific billing denial.
+        self.tier_unavailable = self.status == Some(403)
+            && error["message"].as_str().is_some_and(|s| {
+                s.contains("Gemini API free tier is not available for this project")
+            });
+        if self.retry != Retry::Limited {
+            return;
+        }
+        for detail in error["details"].as_array().into_iter().flatten() {
+            if let Some(seconds) = detail["retryDelay"]
+                .as_str()
+                .and_then(|s| s.strip_suffix('s'))
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|n| (0.0..=604800.0).contains(n))
+            {
+                self.retry_after = self
+                    .retry_after
+                    .max(Some(Duration::from_secs(seconds.ceil() as u64)));
+            }
+            self.daily |= detail["violations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|v| {
+                    v["quotaId"]
+                        .as_str()
+                        .is_some_and(|id| id.contains("PerDay"))
+                });
+        }
+    }
+
+    /// Keep remote messages, which can echo credentials or the prompt, off the bar.
+    pub(in crate::models) fn script_failure(self) -> ModelError {
+        match self.status {
+            Some(402) => ModelError::Transport("HTTP 402. Insufficient model credits. Choose a free model or check your balance.".into()),
+            Some(403) if self.tier_unavailable => ModelError::Transport("HTTP 403. Gemini free tier is unavailable for this project. Choose another provider or check billing.".into()),
+            Some(429) => {
+                let advice = match self.retry_after {
+                    Some(delay) if !delay.is_zero() => {
+                        format!("Try again in {} seconds.", delay.as_secs())
+                    }
+                    _ => "Try again later or check your quota.".to_owned(),
+                };
+                let limit = if self.daily {
+                    "Daily model quota"
+                } else {
+                    "Provider rate limit"
+                };
+                ModelError::Transport(format!("HTTP 429. {limit} reached. {advice}"))
+            }
+            Some(code @ (500 | 502..=504 | 529)) => ModelError::Transport(format!(
+                "HTTP {code}. Provider unavailable. Try again or choose another model in Settings."
+            )),
+            _ => self.error,
+        }
+    }
+
     pub(in crate::models) fn non_retryable(mut self) -> Self {
         self.retry = Retry::Never;
         self
@@ -604,10 +694,21 @@ impl AttemptError {
             })
             .find(|retry| *retry != Retry::Never)
             .unwrap_or(Retry::Never);
-        Self {
+        let mut failure = Self {
             retry,
             ..error.into()
+        };
+        let code = value["code"]
+            .as_u64()
+            .or_else(|| value["code"].as_str()?.parse().ok());
+        if let Some(status @ (401..=403)) = code {
+            failure.retry = Retry::Never;
+            failure.status = Some(status as u16);
+        } else if retry == Retry::Limited {
+            failure.status = Some(429);
         }
+        failure.quota_details(value);
+        failure
     }
 
     pub(in crate::models) fn interrupted(message: &str) -> Self {
@@ -668,18 +769,7 @@ impl Records {
         })?;
         trace::http_status(response.status().as_u16());
         if !response.status().is_success() {
-            let status = response.status().as_u16();
-            let retry_after = response
-                .headers()
-                .get(reqwest::header::RETRY_AFTER)
-                .and_then(|value| value.to_str().ok()?.trim().parse().ok())
-                .map(Duration::from_secs);
-            return Err(AttemptError {
-                error: http_error(response).await,
-                retry: Retry::status(status.into()),
-                status: Some(status),
-                retry_after,
-            });
+            return Err(http_error(response).await);
         }
         let single = response
             .headers()

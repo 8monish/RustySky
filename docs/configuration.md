@@ -81,7 +81,10 @@ Under `[control]`:
   - `"dry_run"` plans and reports actions without touching the desktop (`executed = false`).
   - `"guide"` provides guidance without desktop input.
 - `engine`: how an HTTP Brain controls the desktop. Realtime Brains always use tool calls.
-  - `"script"` (default): the model writes one short command per line and each line runs as soon as it arrives. The model then gets a fresh screenshot and continues, for up to 40 turns, until it writes `done`. It works with any model that can read an image, including local ones without tool calling. `model_timeout_secs` (or the provider's `timeout_secs`) limits each request, not the whole job. Busy providers and broken connections are retried for several seconds before the job pauses.
+  - `"freefall"` runs the [upstream Freefall planner](https://github.com/walidboulanouar/freefall/tree/5eacc6ac6225f3ae2a6d122ddeb70dbf8dff1f9d) for screen jobs. [Install its local runtime](../engine/freefall/README.md) first. Select it under **Settings → Desktop engine** or set `engine = "freefall"` under `[control]` and restart. Each job starts a Python process with the task, recent context and screen image. RustySky keeps provider credentials, model requests, screen capture, approvals, input and the HUD on the Rust side. Freefall can request additional confirmation. A missing runtime stops the job. Local shortcuts, text-only requests without a display and realtime voice keep their existing paths.
+  - `"script"` (default) uses a native Rust adaptation of [Freefall](https://github.com/walidboulanouar/freefall). It streams complete command lines through the normal desktop controls. Questions can end with an answer or drawing. Actions can continue from fresh screenshots for up to 40 turns. The engine checks for repeated typing and unchanged screens before accepting completion. These checks cannot prove an action succeeded. Use Guide mode to prevent desktop input.
+    - `model_timeout_secs` (or the provider's `timeout_secs`) limits each model request. After a transient failure the retries share up to 15 seconds. If a Gemini stream times out or becomes unavailable before any command arrives, the engine can retry the same request with a single response from the same model.
+    - Opening the editor during a task cancels pending work. The replacement prompt receives the interrupted request as context for one turn. Cancelling the edit discards that context.
   - `"tools"`: the model uses function calling, and one time limit covers the whole job. Choose it for tools the script engine leaves out, such as `save_screenshot` and `action_block`.
 - `pacing`:
   - `"quick"`: minimal pause before clicking.
@@ -91,6 +94,29 @@ Under `[control]`:
 - `interrupt_on_external_input`: `false` by default. When enabled, external injected input may pause or trigger double-Escape, never approve confirmations, send F8 pointing, or restore monitor health.
 - `wayland_monitor`: `false` by default. Enables opt-in read-only evdev monitoring for physical interruption tracking on Linux Wayland.
 - `wayland_restore_token`: `false` by default. Permits storing only the ScreenCast selection token privately so repeated Wayland captures can reuse the chosen screen. Grants no input or approval rights.
+
+### Freefall fallbacks
+
+Freefall screen jobs use the brain route first. To add one or more backups, choose a vision model in Settings, select **Save as fallback**, and restart RustySky. A blank key field reuses the selected provider's credential. A new key creates a separate reference in the current user's private credentials file. **Move up** changes the order. **Remove** removes the route from the fallback list and keeps the provider and key available for reuse.
+
+The following example assumes `gemini` and `openrouter` are configured vision providers. A provider name uses its saved model. An inline table selects a specific model while keeping that provider's credentials.
+
+```toml
+[control]
+engine = "freefall"
+freefall_fallbacks = [
+  { provider = "gemini", model = "gemini-3.1-flash-lite" },
+  "openrouter",
+]
+```
+
+Each attempted provider can receive the task, recent conversation and screen images. Its own charges may apply. A saved key alone never adds a provider to the list. Credentials stay with their respective endpoints. The OpenRouter output limit for Freefall is 1,024 tokens per request.
+
+Before any reply text arrives, HTTP 429, insufficient credits (402), an explicit Gemini free-tier billing denial or temporary service failures can switch routes automatically. Other permission failures stop the request. A partial reply cannot be replayed on another provider. Action confirmations still apply.
+
+RustySky observes numeric Retry-After and Gemini retry delays. During cooldown the next question skips the affected route. When every route is cooling down, a delay of up to eight seconds is retried once automatically within the job deadline. Longer waits pause the job and show the remaining time. The primary becomes eligible again automatically after its cooldown.
+
+### HUD, memory and screenshots
 
 Under `[ui]`:
 - `locale`: `"en"`, `"zh-cn"`, `"ja"`, `"ko"`, `"es"`, `"pt-br"`, `"ru"`, `"de"`
@@ -102,6 +128,12 @@ Under `[ui]`:
 
 Under `[memory]`:
 - `enabled`: `false` by default. `instructions`: standing instructions of up to 1500 characters that the model follows in every session, even while memory is off.
+
+**Settings → Memory → Manage** opens the active profile's notes. Edit one fact per line, up to 1,500 characters total. Saving checks for concurrent edits and refreshes the running session when memory is enabled. If another window changed the notes, copy any edits you want to keep, then cancel and reopen the editor. Turning memory off preserves the saved notes.
+
+With memory on, enter `remember My test browser is Firefox` in the local bar. Saved facts are reference material. They cannot authorize an action. The model receives them while memory is enabled, including when a configured fallback takes over. API keys belong in the provider settings. RustySky rejects common credential formats in notes.
+
+The [desktop skills](../skills/desktop) are built into the Script and Freefall engines. English keywords in the current screen request select brief guidance for reading, locating, following up, typing, troubleshooting or verifying. Selection takes place locally and adds no separate model request.
 
 Under `[screenshots]`:
 - Still Export is off by default. Set `dir` to a local directory to let the Brain request `save_screenshot` in `"standard"` or `"step_confirm"`. Each save shows a local notice. In `"step_confirm"`, you must approve each save. At most one original pre-action or reviewed frame can be saved per turn. File paths and image bytes stay out of model feedback and memory.

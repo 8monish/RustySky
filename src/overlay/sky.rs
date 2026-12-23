@@ -4,9 +4,14 @@
 //! Layout and paint only. Input, animation clocks and presentation stay with the
 //! shared HUD worker, so Sky inherits its Stop, review and capture guarantees.
 
+mod rust_glass;
+
+use std::sync::{Arc, OnceLock};
+
 use cosmic_text::{Align, Color, FontSystem, Weight};
+use rust_glass::{Material, Spring, Tuning, gauss};
 use tiny_skia::{
-    FillRule, GradientStop, LinearGradient, Paint, Path, PathBuilder, Pixmap, Point,
+    FillRule, GradientStop, LinearGradient, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Point,
     RadialGradient, Shader, SpreadMode, Transform,
 };
 
@@ -44,9 +49,12 @@ const CHAT_WEIGHT: Weight = Weight::MEDIUM;
 #[derive(Debug, Clone)]
 pub(in crate::overlay) struct Bubble {
     rect: Rect,
-    text: std::sync::Arc<str>,
+    text: Arc<str>,
     wrap: u32,
     tone: Glass,
+    reveal: Spring,
+    // Cache only within this layout. Paint chat once while the mark animates.
+    image: Arc<OnceLock<Pixmap>>,
 }
 
 /// A review card and the text field need the operator's full attention.
@@ -66,8 +74,93 @@ pub(in crate::overlay) struct Sky {
     pub mic: Option<Rect>,
     /// Bubbles above the bar, from top to bottom.
     pub chat: Vec<Bubble>,
-    /// Seconds on the HUD clock, used only by the idle motion of the marks.
-    pub clock: f32,
+    /// Seconds on the HUD clock. Offscreen previews default to the settled face.
+    clock: f32,
+    motion: Motion,
+    image: Arc<OnceLock<Pixmap>>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Motion {
+    opening: Spring,
+    center: Spring,
+    intensity: Spring,
+    hover: Option<f32>,
+    moving: bool,
+}
+
+impl Sky {
+    /// Preserve the animation across captures and partial answers. Each role
+    /// has one bubble. Growing text should not make a whole sentence pop twice.
+    pub(in crate::overlay) fn appear(&mut self, old: Option<&Sky>, changed: bool, now: f32) {
+        self.clock = now;
+        if let Some(old) = old.filter(|_| !changed) {
+            self.motion = old.motion;
+            self.clock = old.clock;
+        } else {
+            self.motion.opening.set(0.);
+        }
+        self.advance(now);
+        let elapsed = old.map_or(0., |sky| (now - sky.clock).max(0.));
+        for bubble in &mut self.chat {
+            let previous = old.and_then(|sky| {
+                sky.chat.iter().find(|b| {
+                    bubble.tone == b.tone
+                        && (bubble.tone == Glass::Progress
+                            || bubble.text.starts_with(b.text.as_ref()))
+                })
+            });
+            bubble.reveal = match previous {
+                Some(b) => {
+                    let mut reveal = b.reveal;
+                    reveal.step(1., Tuning::BOUNCY, elapsed);
+                    reveal
+                }
+                None if bubble.tone == Glass::Alert => Spring::new(1.),
+                None => Spring::new(0.),
+            };
+        }
+        self.advance(now);
+    }
+
+    /// Track a highlight independently of control geometry. Interrupting its
+    /// movement retargets the same spring without moving a Stop hit target.
+    pub(in crate::overlay) fn hover(&mut self, point: Option<(i32, i32)>, now: f32) -> bool {
+        let b = self.capsule;
+        let target = point
+            .filter(|&(x, y)| b.contains(x, y))
+            .map(|(x, _)| (x - b.x) as f32 / b.width as f32);
+        if target == self.motion.hover {
+            return false;
+        }
+        if !self.motion.moving {
+            self.clock = now;
+        }
+        self.motion.hover = target;
+        self.motion.moving = true;
+        true
+    }
+
+    pub(in crate::overlay) fn advance(&mut self, now: f32) {
+        let dt = (now - self.clock).max(0.);
+        self.clock = now;
+        let m = &mut self.motion;
+        m.moving = m.opening.step(1., Tuning::SMOOTH, dt);
+        let active = m.hover.is_some();
+        if let Some(x) = m.hover {
+            m.moving |= m.center.step_within(x, Tuning::PRESS, dt, 0.0005);
+        }
+        m.moving |= m
+            .intensity
+            .step(if active { 1. } else { 0. }, Tuning::SNAP, dt);
+        for bubble in &mut self.chat {
+            m.moving |= bubble.reveal.step(1., Tuning::BOUNCY, dt);
+        }
+    }
+
+    pub(in crate::overlay) fn transitioning(&self) -> bool {
+        self.motion.moving
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +244,8 @@ impl PillLayout {
                 mic: None,
                 chat: vec![],
                 clock: 0.,
+                motion: Motion::default(),
+                image: Arc::default(),
             });
             return;
         }
@@ -192,6 +287,8 @@ impl PillLayout {
             mic,
             chat: vec![],
             clock: 0.,
+            motion: Motion::default(),
+            image: Arc::default(),
         });
     }
 
@@ -224,6 +321,7 @@ impl PillLayout {
         let mut bubbles = vec![];
         for (text, tone) in [
             (&chat.problem, Glass::Alert),
+            (&chat.progress, Glass::Progress),
             (&chat.said, Glass::Dark),
             (&chat.asked, Glass::Voice),
         ] {
@@ -249,6 +347,8 @@ impl PillLayout {
                 text: text.clone(),
                 wrap,
                 tone,
+                reveal: Spring::new(1.),
+                image: Arc::default(),
             });
         }
         let Some(inner) = bubbles.iter().map(|b| b.rect.width).max() else {
@@ -390,117 +490,86 @@ enum Glass {
     Rest,
     /// The microphone is live.
     Voice,
+    /// A temporary local status while waiting on a model.
+    Progress,
     /// The caption under the blob, and what the assistant says.
     Dark,
     /// Why a job stopped.
     Alert,
 }
 
-fn glass(pixels: &mut Pixmap, b: Rect, s: f32, tone: Glass) {
-    pane(pixels, b, b.height as f32 / 2., s, tone);
+/// A softly lit backdrop in HUD coordinates. Blur the narrow reflections
+/// analytically by widening the Gaussian and conserving its area. No screen
+/// capture, including when the bar is visible above sensitive windows.
+fn pane(pixels: &mut Pixmap, r: f32, s: f32, tone: Glass, material: Material) {
+    let (left, right, alpha) = match tone {
+        Glass::Rest => ([36., 70., 93.], [56., 68., 99.], 223),
+        Glass::Voice => ([16., 87., 207.], [105., 51., 205.], 238),
+        Glass::Progress => ([24., 66., 93.], [31., 51., 84.], 234),
+        Glass::Dark => ([21., 33., 54.], [29., 31., 51.], 237),
+        Glass::Alert => ([119., 26., 48.], [94., 30., 49.], 243),
+    };
+    let width = pixels.width() as f32 / s;
+    let height = pixels.height() as f32 / s;
+    let reflect = |d: f32, size: f32, blur: f32| {
+        let spread = (size * size + blur * blur).sqrt();
+        size / spread * gauss(d / spread)
+    };
+    material.paint(pixels, r, s, alpha, |x, y, blur| {
+        let t = (x / width + 0.5).clamp(0., 1.);
+        let v = y / height + 0.5;
+        let top = reflect(y + height * 0.43 + 0.025 * x, 5., blur);
+        let light = reflect(x + 0.7 * y + 0.36 * width, 0.19 * width, blur);
+        let blue = reflect(x - y - 0.41 * width, 0.12 * width, blur);
+        let luma = 1.04 - 0.2 * v + 0.36 * top + 0.15 * light;
+        let mut rgb = [0.; 3];
+        for i in 0..3 {
+            rgb[i] =
+                (left[i] * (1. - t) + right[i] * t) * luma + [13., 10., 29.][i] * blue + 10. * top;
+        }
+        rgb
+    });
 }
 
-fn pane(pixels: &mut Pixmap, b: Rect, r: f32, s: f32, tone: Glass) {
-    let Some(outer) = rounded(b, r) else {
+fn reflection(pixels: &mut Pixmap, sky: &Sky, s: f32) {
+    let m = sky.motion;
+    let entry = m.opening.value.clamp(0., 1.);
+    let flash = 4. * entry * (1. - entry);
+    let (t, strength) = if m.intensity.value > flash {
+        (m.center.value, m.intensity.value)
+    } else {
+        (entry, flash)
+    };
+    if strength <= 0. {
+        return;
+    }
+    let b = sky.capsule;
+    let radius = b.height as f32 / 2.;
+    let Some(path) = rounded(b, radius) else {
         return;
     };
-    let (x, y) = (b.x as f32, b.y as f32);
-    let (right, bottom) = (x + b.width as f32, y + b.height as f32);
-    // Layered windows cannot sample what is behind them, so the tint is dense
-    // enough to keep white text readable on a white document.
-    let body = match tone {
-        Glass::Rest => linear(
-            (x, y),
-            (right, bottom),
-            vec![
-                stop_at(0., (104, 133, 146, 226)),
-                stop_at(0.55, (82, 107, 122, 226)),
-                stop_at(1., (92, 118, 138, 226)),
-            ],
-        ),
-        Glass::Voice => linear(
-            (x, y),
-            (right, y),
-            vec![
-                stop_at(0., (46, 124, 246, 240)),
-                stop_at(0.55, (92, 104, 246, 240)),
-                stop_at(1., (146, 92, 246, 240)),
-            ],
-        ),
-        Glass::Dark => linear(
-            (x, y),
-            (x, bottom),
-            vec![
-                stop_at(0., (44, 48, 58, 240)),
-                stop_at(1., (24, 27, 34, 240)),
-            ],
-        ),
-        Glass::Alert => linear(
-            (x, y),
-            (x, bottom),
-            vec![
-                stop_at(0., (150, 48, 48, 240)),
-                stop_at(1., (112, 30, 36, 240)),
-            ],
-        ),
-    };
-    shade(pixels, &outer, body);
-    let sheen = if matches!(tone, Glass::Dark | Glass::Alert) {
-        26
-    } else {
-        58
-    };
+    let glow = Point::from_xy(
+        b.x as f32 + b.width as f32 * t.clamp(0., 1.),
+        b.y as f32 + 0.2 * radius,
+    );
+    let stops = vec![
+        stop_at(0., (230, 249, 255, (65. * strength) as u8)),
+        stop_at(0.42, (179, 216, 255, (29. * strength) as u8)),
+        stop_at(1., (132, 196, 255, 0)),
+    ];
     shade(
         pixels,
-        &outer,
-        linear(
-            (x, y),
-            (x, bottom),
-            vec![
-                stop_at(0., (255, 255, 255, sheen)),
-                stop_at(0.5, (255, 255, 255, 0)),
-                stop_at(1., (255, 255, 255, sheen / 3)),
-            ],
+        &path,
+        RadialGradient::new(
+            glow,
+            0.,
+            glow,
+            68. * s,
+            stops,
+            SpreadMode::Pad,
+            Transform::identity(),
         ),
     );
-    // The light rim, brighter where the light falls.
-    let line = (1.25 * s).max(1.);
-    let half = (line / 2.).ceil() as i32;
-    let edge = Rect {
-        x: b.x + half,
-        y: b.y + half,
-        width: b.width.saturating_sub(2 * half as u32),
-        height: b.height.saturating_sub(2 * half as u32),
-    };
-    if let Some(path) = rounded(edge, r - half as f32) {
-        let top = if tone == Glass::Dark { 70 } else { 190 };
-        let shader = linear(
-            (x, y),
-            (x, bottom),
-            vec![
-                stop_at(0., (255, 255, 255, top)),
-                stop_at(0.55, (255, 255, 255, top / 4)),
-                stop_at(1., (255, 255, 255, top / 2)),
-            ],
-        );
-        if let Some(shader) = shader {
-            let paint = Paint {
-                shader,
-                anti_alias: true,
-                ..Default::default()
-            };
-            pixels.stroke_path(
-                &path,
-                &paint,
-                &tiny_skia::Stroke {
-                    width: line,
-                    ..Default::default()
-                },
-                Transform::identity(),
-                None,
-            );
-        }
-    }
 }
 
 /// A soft six-lobed cloud. `turn` rotates it, in radians.
@@ -622,15 +691,49 @@ fn microphone(pixels: &mut Pixmap, b: Rect, s: f32) {
     line(pixels, (x, y + 5.7 * s), (x, y + 8.8 * s), WHITE, 1.7 * s);
 }
 
-fn disc(pixels: &mut Pixmap, b: Rect) {
-    let (x, y) = center(b);
-    if let Some(path) = PathBuilder::from_circle(x, y, b.width as f32 / 2.) {
-        fill(pixels, &path, WHITE);
-    }
+/// Lift the glass under the selected control without scaling its icon.
+fn disc(pixels: &mut Pixmap, b: Rect, sky: &Sky, s: f32) -> ResultOf<()> {
+    let (cx, cy) = center(b);
+    let at = sky.capsule.x as f32 + sky.capsule.width as f32 * sky.motion.center.value;
+    let lift = sky.motion.intensity.value * gauss((cx - at) / (18. * s));
+    let grow = (2. * s * lift).round() as u32;
+    let size = b.width + 2 * grow;
+    let mut layer = raster(Rect {
+        width: size,
+        height: size,
+        ..b
+    })?;
+    let mic = sky.mic == Some(b);
+    Material::LENS.paint(&mut layer, size as f32 / 2., s, 255, |x, y, _| {
+        let backdrop = pixels
+            .pixel((cx + x * s) as u32, (cy + y * s) as u32)
+            .unwrap_or(tiny_skia::PremultipliedColorU8::TRANSPARENT)
+            .demultiply();
+        let tint = if mic {
+            [101., 155., 227.]
+        } else {
+            [239., 248., 255.]
+        };
+        let amount = if mic {
+            0.4 + 0.3 * lift
+        } else {
+            0.89 + 0.1 * lift
+        };
+        let base = [backdrop.red(), backdrop.green(), backdrop.blue()];
+        std::array::from_fn(|i| tint[i] * amount + base[i] as f32 * (1. - amount) - y * 0.8)
+    });
+    pixels.draw_pixmap(
+        b.x - grow as i32,
+        b.y - grow as i32,
+        layer.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
+    Ok(())
 }
 
 fn stop_button(pixels: &mut Pixmap, b: Rect) {
-    disc(pixels, b);
     let side = (b.width as f32 * 0.34).round() as u32;
     let square = Rect {
         x: b.x + ((b.width - side) / 2) as i32,
@@ -644,7 +747,6 @@ fn stop_button(pixels: &mut Pixmap, b: Rect) {
 }
 
 fn play_button(pixels: &mut Pixmap, b: Rect, s: f32) {
-    disc(pixels, b);
     let (x, y) = center(b);
     let mut path = PathBuilder::new();
     path.move_to(x - 3.5 * s, y - 5.5 * s);
@@ -684,31 +786,72 @@ impl Renderer {
             PillState::Running => Glass::Dark,
             _ => Glass::Rest,
         };
-        glass(&mut p, sky.capsule, s, tone);
+        let capsule = sky.capsule;
+        if sky.image.get().is_none() {
+            let mut image = raster(capsule)?;
+            pane(
+                &mut image,
+                capsule.height as f32 / 2.,
+                s,
+                tone,
+                Material::REGULAR,
+            );
+            let _ = sky.image.set(image);
+        }
+        p.draw_pixmap(
+            capsule.x,
+            capsule.y,
+            sky.image.get().unwrap().as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+        reflection(&mut p, sky, s);
         for bubble in &sky.chat {
             let b = bubble.rect;
-            let radius = (CHAT_RADIUS as f32 * s).min(b.height as f32 / 2.);
-            pane(&mut p, b, radius, s, bubble.tone);
-            let px = |n: u32| (s * n as f32).round() as u32;
-            let inner = Rect {
-                x: b.x + px(CHAT_PAD_X) as i32,
-                y: b.y + px(CHAT_PAD_Y) as i32,
-                width: b.width.saturating_sub(2 * px(CHAT_PAD_X)),
-                height: b.height.saturating_sub(2 * px(CHAT_PAD_Y)),
-            };
-            let mut buffer = wrap_text(
-                &mut self.fonts,
-                &bubble.text,
-                Some(bubble.wrap),
-                s * CAPTION,
-                CHAT_WEIGHT,
-            );
-            draw_buffer(
-                (&mut self.fonts, &mut self.cache),
-                &mut p,
-                inner,
-                WHITE,
-                &mut buffer,
+            if bubble.image.get().is_none() {
+                let mut image = raster(b)?;
+                pane(
+                    &mut image,
+                    CHAT_RADIUS as f32 * s,
+                    s,
+                    bubble.tone,
+                    Material::THICK,
+                );
+                let px = |n: u32| (s * n as f32).round() as u32;
+                let inner = Rect {
+                    x: px(CHAT_PAD_X) as i32,
+                    y: px(CHAT_PAD_Y) as i32,
+                    width: b.width.saturating_sub(2 * px(CHAT_PAD_X)),
+                    height: b.height.saturating_sub(2 * px(CHAT_PAD_Y)),
+                };
+                let mut buffer = wrap_text(
+                    &mut self.fonts,
+                    &bubble.text,
+                    Some(bubble.wrap),
+                    s * CAPTION,
+                    CHAT_WEIGHT,
+                );
+                draw_buffer(
+                    (&mut self.fonts, &mut self.cache),
+                    &mut image,
+                    inner,
+                    WHITE,
+                    &mut buffer,
+                );
+                let _ = bubble.image.set(image);
+            }
+            let t = bubble.reveal.value.clamp(0., 1.);
+            p.draw_pixmap(
+                b.x,
+                b.y + ((1. - t) * 6. * s).round() as i32,
+                bubble.image.get().unwrap().as_ref(),
+                &PixmapPaint {
+                    opacity: 0.42 + 0.58 * t,
+                    ..Default::default()
+                },
+                Transform::identity(),
+                None,
             );
         }
         if let Some(b) = sky.blob {
@@ -759,6 +902,7 @@ impl Renderer {
             );
         }
         if let Some(b) = sky.mic {
+            disc(&mut p, b, sky, s)?;
             microphone(&mut p, b, s);
         }
         if let Some(b) = layout.stop {
@@ -773,9 +917,11 @@ impl Renderer {
                     !text.is_empty(),
                 );
             }
+            disc(&mut p, b, sky, s)?;
             stop_button(&mut p, b);
         }
         if let Some(b) = layout.resume {
+            disc(&mut p, b, sky, s)?;
             play_button(&mut p, b, s);
         }
         Ok(p)
@@ -976,6 +1122,82 @@ mod tests {
         }
     }
 
+    fn conversation(renderer: &mut Renderer, answer: &str) -> PillLayout {
+        let mut layout = layout(PillState::Ready, Locale::En, 2.);
+        layout.sky_chat(
+            &Chat {
+                asked: Some("Where did you save the report?".into()),
+                said: Some(answer.into()),
+                ..Default::default()
+            },
+            &mut renderer.fonts,
+        );
+        layout
+    }
+
+    #[test]
+    fn streaming_text_and_progress_keep_their_springs() {
+        let mut renderer = Renderer::new();
+        let mut initial = conversation(&mut renderer, "In");
+        let sky = initial.sky.as_mut().unwrap();
+        sky.appear(None, true, 0.);
+        sky.advance(0.1);
+        let progress = sky.chat[1].reveal.value;
+        assert!(progress > 0. && progress < 1.);
+        let mut update = conversation(&mut renderer, "In Documents.");
+        let next = update.sky.as_mut().unwrap();
+        next.appear(Some(sky), false, 0.11);
+        assert!(next.chat[1].reveal.value > progress);
+        next.advance(5.);
+        assert!(!next.transitioning());
+        assert_eq!(next.chat[1].reveal.value, 1.);
+
+        let mut running = layout(PillState::Running, Locale::En, 1.);
+        running.sky_chat(
+            &Chat {
+                progress: Some("Thinking…".into()),
+                ..Default::default()
+            },
+            &mut renderer.fonts,
+        );
+        let sky = running.sky.as_mut().unwrap();
+        assert_eq!(sky.chat[0].tone, Glass::Progress);
+        sky.appear(None, true, 1.);
+        sky.advance(1.1);
+        let mut new = sky.clone();
+        new.chat[0].text = "Reading…".into();
+        new.appear(Some(sky), false, 1.1);
+        assert_eq!(new.chat[0].reveal, sky.chat[0].reveal);
+    }
+
+    #[test]
+    fn glass_motion_repaints_and_settles_without_moving_controls() {
+        let mut renderer = Renderer::new();
+        let mut l = layout(PillState::Paused, Locale::En, 1.5);
+        let stop = l.stop.unwrap();
+        let play = l.resume.unwrap();
+        let point = |r: Rect| Some((center(r).0 as i32, center(r).1 as i32));
+        let paint =
+            |r: &mut Renderer, l: &PillLayout| r.pill(&PillState::Paused, l, "", None).unwrap();
+        let rest = paint(&mut renderer, &l);
+        let sky = l.sky.as_mut().unwrap();
+        sky.hover(point(play), 1.);
+        sky.advance(1.3);
+        sky.hover(point(stop), 1.3);
+        sky.advance(1.38);
+        assert!(sky.transitioning());
+        assert!(sky.motion.center.value * sky.capsule.width as f32 > center(play).0);
+        let active = paint(&mut renderer, &l);
+        assert!(active.data() != rest.data());
+        assert_eq!(l.stop, Some(stop));
+        assert_eq!(l.resume, Some(play));
+        let sky = l.sky.as_mut().unwrap();
+        sky.hover(None, 1.38);
+        sky.advance(2.);
+        assert!(!sky.transitioning());
+        assert!(rest.data() == paint(&mut renderer, &l).data());
+    }
+
     fn save(pixels: &Pixmap, path: &std::path::Path) {
         let straight: Vec<u8> = pixels
             .pixels()
@@ -1051,6 +1273,29 @@ mod tests {
             x += size as i32 + 16;
         }
         save(&sheet, &dir.join("sheet.png"));
+        let mut chat = conversation(
+            &mut renderer,
+            "It’s in Documents, under Quarterly report.pdf.",
+        );
+        let mut strip = Pixmap::new(chat.bounds.width, 4 * (chat.bounds.height + 30)).unwrap();
+        strip.fill(tiny_skia::Color::from_rgba8(38, 52, 84, 255));
+        chat.sky.as_mut().unwrap().appear(None, true, 0.);
+        for (i, t) in [0., 0.09, 0.16, 0.8].into_iter().enumerate() {
+            chat.sky.as_mut().unwrap().advance(t);
+            let image = renderer.pill(&PillState::Ready, &chat, "", None).unwrap();
+            strip.draw_pixmap(
+                0,
+                i as i32 * (chat.bounds.height as i32 + 30),
+                image.as_ref(),
+                &Default::default(),
+                Transform::identity(),
+                None,
+            );
+            if i == 3 {
+                save(&image, &dir.join("chat.png"));
+            }
+        }
+        save(&strip, &dir.join("motion.png"));
         for size in [16, 24, 32, 48, 64, 128, 256] {
             save(&logo(size).unwrap(), &dir.join(format!("logo-{size}.png")));
         }

@@ -93,3 +93,11 @@ jobs:
           components: clippy
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Exercise the Freefall planner and Windows host with synthetic screens
+        run: |
+          python -I engine/freefall/setup.py
+          engine/freefall/.venv/Scripts/python.exe -I engine/freefall/test_bridge.py
+          cargo test --locked --test script_engine_suite freefall_ -- --ignored --test-threads=1

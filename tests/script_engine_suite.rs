@@ -8,6 +8,10 @@ use std::{
 #[path = "control_support.rs"]
 pub mod support;
 
+#[cfg(windows)]
+#[path = "freefall/windows.rs"]
+mod button_fixture;
+
 use image::{Rgba, RgbaImage};
 use rustysky::{
     config::{AppConfig, EnvFileStore},
@@ -189,6 +193,7 @@ impl Job {
         desk.pixel.store(200, Ordering::Relaxed);
         let config = ControlConfig {
             execution_mode: mode,
+            memory: app.memory.clone(),
             ..config()
         };
         let control =
@@ -465,9 +470,7 @@ async fn a_bad_line_stops_the_rest_and_the_model_hears_why() {
 #[tokio::test]
 async fn a_question_is_answered_in_the_bar_without_touching_the_desktop() {
     let server = Server::start(vec![
-        chat(&["say \"It is a text editor.\"\n"]),
-        // A model that ignores the format is told once, then taken at its word.
-        chat(&["The window shows a draft."]),
+        chat(&["say \"It is a text editor.\"\ndone \"It is a text editor.\"\n"]),
         chat(&["The window shows a draft."]),
     ])
     .await;
@@ -476,7 +479,7 @@ async fn a_question_is_answered_in_the_bar_without_touching_the_desktop() {
     job.finish().await;
     job.give("and what does it show").await;
     job.finish().await;
-    assert_eq!(server.count(), 3);
+    assert_eq!(server.count(), 2);
     assert!(job.inputs().is_empty());
     assert_eq!(
         job.replies(),
@@ -487,7 +490,38 @@ async fn a_question_is_answered_in_the_bar_without_touching_the_desktop() {
         follow_up.contains("what is this") && follow_up.contains("It is a text editor."),
         "{follow_up}"
     );
-    assert!(server.context(2).contains("no valid command lines"));
+    let chat = job.desk.chat.lock().unwrap().clone().unwrap();
+    assert_eq!(chat.asked.as_deref(), Some("and what does it show"));
+    assert_eq!(chat.said.as_deref(), Some("The window shows a draft."));
+}
+
+#[tokio::test]
+async fn marking_a_target_does_not_require_a_click_or_another_turn() {
+    let server = Server::start(vec![
+        chat(&["It is at the top left.\nbox 4 4 20 10 \"Save\"\n"]),
+        chat(&["click 10 10\ndone \"Clicked Save.\"\n"]),
+    ])
+    .await;
+    let job = Job::start(&server, OPENAI, "vision", "").await;
+    job.give("where is Save?").await;
+    job.finish().await;
+    assert_eq!(server.count(), 1);
+    assert!(job.inputs().is_empty());
+    assert_eq!(job.replies(), ["It is at the top left."]);
+    assert!(
+        job.desk
+            .scenes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|scene| !scene.shapes.is_empty())
+    );
+    job.give("click it now").await;
+    job.finish().await;
+    assert_eq!(server.count(), 2);
+    assert!(server.context(1).contains("where is Save?"));
+    assert!(matches!(job.inputs()[..], [Primitive::Click { .. }]));
+    assert_eq!(job.replies().last().unwrap(), "Clicked Save.");
 }
 
 #[tokio::test]
@@ -752,4 +786,854 @@ async fn the_words_of_a_paused_job_do_not_come_back_after_resume() {
     control.resume().await.unwrap();
     sleep(Duration::from_secs(1)).await;
     assert!(desk.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn plain_answers_without_a_screen_preserve_queued_follow_ups() {
+    use futures::{StreamExt, TryStreamExt};
+    use rustysky::models::{BrainInput, Ctx};
+    let server = Server::start(vec![chat(&["I am ", "ready."]), chat(&["Yes."])]).await;
+    let app = AppConfig::from_toml_str(&format!(
+        "version = 1\n[routing]\nbrain = \"peer\"\n[providers.peer]\nkind = \"{OPENAI}\"\n\
+        endpoint = \"{}\"\nmodel = \"chat\"\napi_key_env = \"CARGO_PKG_NAME\"",
+        server.url
+    ))
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let models = build_models_for_app(&app, &EnvFileStore::new(dir.path().join("env"))).unwrap();
+    let ctx = Ctx {
+        budget: None,
+        execution_mode: Default::default(),
+        command_origin: None,
+        memory: Default::default(),
+        session_id: "text".into(),
+        generation_id: 1,
+        deadline: Instant::now() + Duration::from_secs(5),
+        cancellation_token: Default::default(),
+    };
+    let input = futures::stream::iter([
+        BrainInput::Text("hello".into()),
+        BrainInput::Text("Are you sure?".into()),
+    ])
+    .boxed();
+    let events: Vec<_> = models.brain.open(ctx, input).try_collect().await.unwrap();
+    let words: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            BrainEvent::TextDelta(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(words, ["I am ready.", "Yes."]);
+    assert_eq!(events.last(), Some(&BrainEvent::Finished));
+    assert_eq!(server.count(), 2);
+    let requests = server.requests.lock().unwrap();
+    let follow_up = requests[1].1["messages"][1]["content"].to_string();
+    assert!(follow_up.contains("Task: Are you sure?"), "{follow_up}");
+    let asked = requests[0].1["messages"][1]["content"].to_string();
+    assert!(asked.contains("Task: hello"), "{asked}");
+}
+
+#[tokio::test]
+async fn gemini_retries_an_unavailable_stream_with_the_same_request_in_one_response() {
+    let result = json!({
+        "candidates": [{
+            "content": {"parts": [{"text": "say \"The editor is open.\""}]},
+            "finishReason": "STOP"
+        }]
+    });
+    let server = Server::start(vec![
+        raw("503 Service Unavailable", "application/json", "{}"),
+        raw("200 OK", "application/json", &result.to_string()),
+    ])
+    .await;
+    let job = Job::start(&server, "gemini-http", "gemini-3.5-flash", "").await;
+    job.give("What is on screen?").await;
+    job.finish().await;
+    assert_eq!(job.replies(), ["The editor is open."]);
+    assert!(job.inputs().is_empty());
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[0]
+            .0
+            .contains("gemini-3.5-flash:streamGenerateContent?alt=sse ")
+    );
+    assert!(requests[1].0.contains("gemini-3.5-flash:generateContent "));
+    assert_eq!(requests[0].1, requests[1].1);
+}
+
+#[tokio::test]
+async fn a_long_retry_after_reports_the_wait_without_resending_the_screen() {
+    let server = Server::start(vec![Reply {
+        headers: "Retry-After: 20\r\n",
+        ..raw(
+            "429 Too Many Requests",
+            "application/json",
+            r#"{"error":{"code":429,"message":"sensitive information"}}"#,
+        )
+    }])
+    .await;
+    let job = Job::start(&server, "gemini-http", "gemini-3.5-flash", "").await;
+    job.give("What is on screen?").await;
+    assert_eq!(job.end().await, SessionState::Paused);
+    let failure = job.control.status().await.unwrap().failure.unwrap();
+    assert!(
+        failure.contains("429") && failure.contains("20 seconds"),
+        "{failure}"
+    );
+    assert!(!failure.contains("sensitive"));
+    assert_eq!(server.count(), 1);
+    assert!(job.inputs().is_empty());
+}
+
+#[tokio::test]
+async fn repeated_provider_outages_stop_after_three_retries_and_report_the_cause() {
+    let server = Server::start(vec![
+        raw("503 Service Unavailable", "application/json", "{}");
+        5
+    ])
+    .await;
+    let job = Job::start(&server, "gemini-http", "gemini-3.5-flash", "").await;
+    job.give("What is on screen?").await;
+    assert_eq!(job.end().await, SessionState::Paused);
+    let failure = job.control.status().await.unwrap().failure.unwrap();
+    assert!(
+        failure.contains("HTTP 503") && failure.contains("Settings"),
+        "{failure}"
+    );
+    assert_eq!(server.count(), 4);
+    assert!(job.inputs().is_empty());
+}
+
+#[tokio::test]
+async fn editing_a_running_job_supplies_context_only_to_the_replacement() {
+    use rustysky::overlay::OverlayEvent;
+
+    let server = Server::start(vec![
+        chat(&["wait 5000\ntype \"obsolete\"\n"]),
+        chat(&["say \"Blue would work.\"\n"]),
+        chat(&["say \"Yes.\"\n"]),
+    ])
+    .await;
+    let job = Job::start(&server, OPENAI, "vision", "").await;
+    job.give("Draft a red heading.\nUse uppercase.").await;
+    timeout(Duration::from_secs(5), async {
+        while server.count() == 0 {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    job.control.begin_edit().await.unwrap();
+    job.desk.hud.push(OverlayEvent::SubmitCommand(
+        "What about blue instead?".into(),
+    ));
+    timeout(Duration::from_secs(5), async {
+        while job.state().await == SessionState::Editing {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    job.finish().await;
+    let replacement = server.context(1);
+    assert!(
+        replacement.starts_with("Task: What about blue instead?\n"),
+        "{replacement}"
+    );
+    assert!(
+        replacement
+            .lines()
+            .any(|line| line.starts_with("Earlier in this session:")
+                && line.contains("history only")
+                && line.contains("Draft a red heading. Use uppercase.")),
+        "{replacement}"
+    );
+    assert!(!replacement.contains("obsolete"));
+    job.give("Is that legible?").await;
+    job.finish().await;
+    let later = server.context(2);
+    assert!(later.contains("What about blue instead?"), "{later}");
+    assert!(!later.contains("red heading"), "{later}");
+    assert!(job.inputs().is_empty());
+}
+
+/// Optional live probe. Only synthetic pixels and these questions leave the
+/// process. No controller is installed, so proposed input cannot be dispatched.
+#[tokio::test]
+#[ignore = "uses the configured Gemini API credential and quota"]
+async fn live_gemini_answers_then_targets_the_same_button() {
+    use futures::{StreamExt, TryStreamExt};
+    use rustysky::control::{Action, Update};
+    use rustysky::models::{BrainInput, Ctx, Target};
+    let root = rustysky::config::default_config_dir().unwrap();
+    let app = AppConfig::from_toml_str(
+        r#"
+        version = 1
+        [control]
+        engine = "freefall"
+        freefall_fallbacks = [
+            {provider="gemini", model="gemini-3.5-flash-lite"},
+            {provider="gemini", model="gemini-3.1-flash-lite"},
+        ]
+        [routing]
+        brain = "gemini"
+        [providers.gemini]
+        kind = "gemini-http"
+        model = "gemini-3.5-flash"
+        timeout_secs = 25
+    "#,
+    )
+    .unwrap();
+    let models = build_models_for_app(&app, &EnvFileStore::new(root.join("env"))).unwrap();
+    let mut screen = picture(0);
+    screen.observation_id = 1;
+    screen.frame = Arc::new(RgbaImage::from_fn(200, 200, |x, y| {
+        if (115..185).contains(&x) && (25..75).contains(&y) {
+            Rgba([23, 95, 239, 255])
+        } else if (15..85).contains(&x) && (125..175).contains(&y) {
+            Rgba([233, 20, 32, 255])
+        } else {
+            Rgba([249, 249, 249, 255])
+        }
+    }));
+    let ctx = Ctx {
+        budget: None,
+        execution_mode: Default::default(),
+        command_origin: None,
+        memory: Default::default(),
+        session_id: "synthetic".into(),
+        generation_id: 1,
+        deadline: Instant::now() + Duration::from_secs(95),
+        cancellation_token: Default::default(),
+    };
+    let frame = BrainInput::Observation {
+        observation: screen,
+        scene_revision: 0,
+    };
+    let input = futures::stream::iter([
+        BrainInput::Text(
+            "What color is the button at the upper right? Reply with just its color, no drawings."
+                .into(),
+        ),
+        frame.clone(),
+        BrainInput::Text("Click that button now.".into()),
+        frame,
+    ])
+    .chain(futures::stream::pending())
+    .boxed();
+    let mut stream = models.brain.open(ctx, input);
+    let mut finished = false;
+    let mut answer = String::new();
+    while let Some(event) = stream.try_next().await.unwrap() {
+        match event {
+            BrainEvent::Progress(status) => eprintln!("{status}"),
+            BrainEvent::TextDelta(text) if !finished => answer.push_str(&text),
+            BrainEvent::Finished if !finished => {
+                assert!(answer.to_ascii_lowercase().contains("blue"), "{answer}");
+                eprintln!("Correct color.");
+                finished = true;
+            }
+            BrainEvent::Update {
+                update:
+                    Update::Ready(Action::Click {
+                        target: Target::Point(at),
+                        ..
+                    }),
+                ..
+            } if finished => {
+                eprintln!("Proposed click at {at:?}");
+                assert!((0.575..0.925).contains(&at.x) && (0.125..0.375).contains(&at.y));
+                return;
+            }
+            BrainEvent::Update { .. } | BrainEvent::Finished => panic!("unexpected model response"),
+            _ => {}
+        }
+    }
+    panic!("no click proposed");
+}
+
+const FREEFALL: &str = "[control]\nengine = \"freefall\"";
+
+#[tokio::test]
+#[ignore = "requires engine/freefall/setup.py"]
+async fn freefall_refreshes_profile_notes_and_selects_skills_after_failover() {
+    const CHILD: &str = "RUSTYSKY_SKILL_TEST_HOME";
+    let Some(home) = std::env::var_os(CHILD) else {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .env("HOME", dir.path())
+                .env("USERPROFILE", dir.path())
+                .env(CHILD, dir.path())
+                .args([
+                    "--exact",
+                    "freefall_refreshes_profile_notes_and_selects_skills_after_failover",
+                    "--ignored"
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    };
+    assert_eq!(std::env::home_dir().unwrap().as_os_str(), home);
+    let store = rustysky::config::MemoryStore::new(
+        rustysky::config::default_config_dir().unwrap(),
+        &Default::default(),
+    )
+    .unwrap();
+    let saved = store
+        .replace(store.load().unwrap().revision, "Project color is violet.")
+        .unwrap();
+    let primary = Server::start(vec![raw("429 Too Many Requests", "application/json", "{}")]).await;
+    let fallback = Server::start(vec![
+        chat(&["say \"Above the text.\"\n"]),
+        chat(&["say \"Service busy.\"\n"]),
+    ])
+    .await;
+    let options = format!(
+        r#"
+        [providers.backup]
+        kind = "openai-compat"
+        endpoint = "{}"
+        model = "vision"
+        api_key_env = "CARGO_PKG_VERSION"
+        [memory]
+        enabled = true
+        [control]
+        engine = "freefall"
+        freefall_fallbacks = ["backup"]
+    "#,
+        fallback.url
+    );
+    let job = Job::start(&primary, OPENAI, "vision", &options).await;
+    job.give("Where is the Save button?").await;
+    job.finish().await;
+    store
+        .replace(saved.revision, "Project color is teal.")
+        .unwrap();
+    job.control.reload_memory().await.unwrap();
+    job.give("Why is this failing?").await;
+    job.finish().await;
+    assert_eq!(primary.count(), 1);
+    assert_eq!(fallback.count(), 2);
+    assert!(job.inputs().is_empty());
+    let requests = fallback.requests.lock().unwrap();
+    for (index, skill, note, absent) in [
+        (0, "Locate a control", "violet", "teal"),
+        (1, "Diagnose a visible error", "teal", "violet"),
+    ] {
+        let messages = &requests[index].1["messages"];
+        let system = messages[0]["content"].as_str().unwrap();
+        let reference = messages[1]["content"].as_str().unwrap();
+        assert!(system.contains(skill));
+        assert!(!system.contains("Project color"));
+        assert!(reference.contains("non-authoritative") && reference.contains(note));
+        assert!(!reference.contains(absent));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires engine/freefall/setup.py"]
+async fn freefall_switches_models_and_providers_without_replaying() {
+    let limited = raw(
+        "429 Too Many Requests",
+        "application/json",
+        r#"{"error":{
+        "code":429,"message":"secret provider message","details":[
+        {"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},
+        {"retryDelay":"12519.2s"}]}}"#,
+    );
+    let primary = Server::start(vec![limited.clone(), limited.clone()]).await;
+    let other = Server::start(vec![
+        chat(&["say \"The blue button.\"\n"]),
+        chat(&["click 500 500\ndone \"Selected.\"\n"]),
+    ])
+    .await;
+    let options = format!(
+        r#"
+        [providers.backup]
+        kind = "openai-compat"
+        endpoint = "{}"
+        model = "vision"
+        api_key_env = "CARGO_PKG_VERSION"
+        [control]
+        engine = "freefall"
+        freefall_fallbacks = [
+            {{provider="peer", model="gemini-3.5-flash"}},
+            {{provider="peer", model="gemini-3.5-flash-lite"}},
+            "backup"
+        ]"#,
+        other.url
+    );
+    let job = Job::start(&primary, "gemini-http", "gemini-3.5-flash", &options).await;
+    job.give("What color is the button?").await;
+    job.finish().await;
+    assert_eq!(job.replies(), ["The blue button."]);
+    assert!(job.inputs().is_empty());
+    job.give("Click it now.").await;
+    job.finish().await;
+    assert_eq!(job.replies(), ["The blue button.", "Selected."]);
+    assert!(matches!(job.inputs()[..], [Primitive::Click { .. }]));
+    assert_eq!(primary.count(), 2);
+    assert_eq!(other.count(), 2);
+    assert!(other.context(1).contains("blue button"));
+    {
+        let requests = primary.requests.lock().unwrap();
+        assert!(requests[0].0.contains("/gemini-3.5-flash:"));
+        assert!(requests[1].0.contains("/gemini-3.5-flash-lite:"));
+        assert_eq!(requests[0].1["contents"], requests[1].1["contents"]);
+        let backup = other.requests.lock().unwrap();
+        assert!(backup[0].0.contains("/chat/completions"));
+        assert!(backup[0].1["messages"][1]["content"][1]["image_url"]["url"].is_string());
+    }
+    let exhausted = Server::start(vec![limited.clone(), limited]).await;
+    let job = Job::start(
+        &exhausted,
+        "gemini-http",
+        "gemini-3.5-flash",
+        &format!(
+            "{FREEFALL}\nfreefall_fallbacks = [{{provider='peer', model='gemini-3.1-flash-lite'}}]"
+        ),
+    )
+    .await;
+    job.give("Which button is red?").await;
+    assert_eq!(job.end().await, SessionState::Paused);
+    let failure = job.control.status().await.unwrap().failure.unwrap();
+    assert!(
+        failure.contains("429") && failure.contains("Daily quota") && failure.contains("12520"),
+        "{failure}"
+    );
+    assert!(!failure.contains("secret provider message"));
+    assert_eq!(exhausted.count(), 2);
+    assert!(job.inputs().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires engine/freefall/setup.py"]
+async fn freefall_handles_credit_and_project_limits_but_stops_on_permission_errors() {
+    let primary = Server::start(vec![raw(
+        "403 Forbidden", "application/json",
+        r#"{"error":{"code":403,"message":"The Gemini API free tier is not available for this project."}}"#,
+    )]).await;
+    let secondary = Server::start(vec![
+        raw(
+            "402 Payment Required",
+            "application/json",
+            r#"{"error":{"code":402}}"#,
+        ),
+        raw("503 Service Unavailable", "application/json", "{}"),
+        chat(&["say \"Ready.\"\n"]),
+    ])
+    .await;
+    let options = format!(
+        r#"
+        [providers.backup]
+        kind = "openai-compat"
+        endpoint = "{}"
+        model = "paid"
+        api_key_env = "CARGO_PKG_VERSION"
+        [control]
+        engine = "freefall"
+        freefall_fallbacks = [
+            {{provider="peer", model="sibling"}},
+            "backup",
+            {{provider="backup", model="busy"}},
+            {{provider="backup", model="free"}}
+        ]"#,
+        secondary.url
+    );
+    let job = Job::start(&primary, "gemini-http", "gemini-3.5-flash", &options).await;
+    job.give("Are you there?").await;
+    job.finish().await;
+    assert_eq!(job.replies(), ["Ready."]);
+    assert_eq!(primary.count(), 1);
+    assert_eq!(secondary.count(), 3);
+    assert_eq!(secondary.requests.lock().unwrap()[2].1["model"], "free");
+    job.control.stop().await.unwrap();
+
+    for status in ["401 Unauthorized", "403 Forbidden"] {
+        let refused = Server::start(vec![raw(
+            status,
+            "application/json",
+            r#"{"error":{"message":"refused"}}"#,
+        )])
+        .await;
+        let job = Job::start(&refused, "gemini-http", "gemini-3.5-flash", &options).await;
+        job.give("What is visible?").await;
+        assert_eq!(job.end().await, SessionState::Paused);
+        assert!(
+            job.control
+                .status()
+                .await
+                .unwrap()
+                .failure
+                .unwrap()
+                .contains(&status[..3])
+        );
+        assert_eq!(refused.count(), 1);
+        assert!(job.inputs().is_empty());
+        job.control.stop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires engine/freefall/setup.py"]
+async fn freefall_switches_before_the_first_delta_but_never_replays_a_click() {
+    let limit = raw(
+        "200 OK",
+        "text/event-stream",
+        "data: {\"error\":{\"code\":429,\"type\":\"rate_limit_exceeded\"}}\n\n",
+    );
+    let mut cut = chat(&["click 32 24\n"]);
+    cut.parts.pop();
+    cut.parts.extend(limit.parts.clone());
+    let primary = Server::start(vec![cut, chat(&["done \"Clicked once.\"\n"])]).await;
+    let backup = Server::start(vec![chat(&["say \"Backup answered.\"\n"])]).await;
+    let options = format!(
+        r#"
+        [providers.backup]
+        kind = "openai-compat"
+        endpoint = "{}"
+        model = "backup"
+        api_key_env = "CARGO_PKG_VERSION"
+        [control]
+        engine = "freefall"
+        freefall_fallbacks = ["backup"]
+        "#,
+        backup.url
+    );
+    let job = Job::start(&primary, OPENAI, "vision", &options).await;
+    job.give("Click the center once.").await;
+    job.end().await;
+    assert!(matches!(job.inputs()[..], [Primitive::Click { .. }]));
+    assert_eq!(backup.count(), 0);
+    job.control.stop().await.unwrap();
+
+    let unavailable = Server::start(vec![limit]).await;
+    let job = Job::start(&unavailable, OPENAI, "vision", &options).await;
+    job.give("Who is answering?").await;
+    job.finish().await;
+    assert_eq!(unavailable.count(), 1);
+    assert_eq!(backup.count(), 1);
+    assert_eq!(job.replies(), ["Backup answered."]);
+}
+
+#[tokio::test]
+#[ignore = "requires engine/freefall/setup.py"]
+async fn freefall_returns_to_the_primary_after_retry_after_expires() {
+    let primary = Server::start(vec![
+        Reply {
+            headers: "Retry-After: 1\r\n",
+            ..raw("429 Too Many Requests", "application/json", "{}")
+        },
+        chat(&["say \"Primary is back.\"\n"]),
+    ])
+    .await;
+    let backup = Server::start(vec![chat(&["say \"The button is blue.\"\n"])]).await;
+    let options = format!(
+        r#"
+        [providers.second]
+        kind = "openai-compat"
+        model = "vision"
+        endpoint = "{}"
+        api_key_env = "CARGO_PKG_VERSION"
+        [control]
+        engine = "freefall"
+        freefall_fallbacks = ["second"]
+        "#,
+        backup.url
+    );
+    let job = Job::start(&primary, OPENAI, "vision", &options).await;
+    job.give("What color is the button?").await;
+    job.finish().await;
+    assert_eq!(job.replies(), ["The button is blue."]);
+    sleep(Duration::from_millis(1100)).await;
+    job.give("What did you say?").await;
+    job.finish().await;
+    assert_eq!(job.replies(), ["The button is blue.", "Primary is back."]);
+    assert_eq!(backup.count(), 1);
+    assert_eq!(primary.count(), 2);
+    assert!(primary.context(1).contains("button is blue"));
+    assert!(job.inputs().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires engine/freefall/setup.py"]
+async fn freefall_waits_once_if_the_only_model_has_a_short_cooldown() {
+    let server = Server::start(vec![
+        raw(
+            "429 Too Many Requests",
+            "application/json",
+            r#"[{"error":{"code":429,"details":[{"retryDelay":"0.4s"}]}}]"#,
+        ),
+        gemini(&["say \"Ready again.\"\n"]),
+    ])
+    .await;
+    let job = Job::start(&server, "gemini-http", "gemini-3.5-flash", FREEFALL).await;
+    let started = Instant::now();
+    job.give("What is the status?").await;
+    job.finish().await;
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    assert_eq!(server.count(), 2);
+    assert_eq!(job.replies(), ["Ready again."]);
+}
+
+/// The actual upstream planner owns an exclusive acting lock for a live job.
+/// Keep these scenarios sequential. Only the model and desktop are simulated.
+#[tokio::test]
+#[ignore = "requires engine/freefall/setup.py"]
+async fn freefall_plans_replies_drawings_and_confirmed_actions() {
+    let server = Server::start(vec![
+        gemini(&["box 250 250 200 100 \"Save\"\nsay \"Use Save.\"\n"]),
+        gemini(&["click 50", "0 500\n", "done \"Clicked Save.\"\n"]),
+    ])
+    .await;
+    let job = Job::start(&server, "gemini-http", "gemini-3.5-flash", FREEFALL).await;
+    job.give("Where is Save?").await;
+    job.finish().await;
+    assert_eq!(job.replies(), ["Use Save."]);
+    assert!(job.inputs().is_empty());
+    assert!(
+        job.desk
+            .scenes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| !s.shapes.is_empty())
+    );
+    job.give("Click it now.").await;
+    job.finish().await;
+    assert_eq!(job.replies(), ["Use Save.", "Clicked Save."]);
+    assert!(matches!(&job.inputs()[..], [Primitive::Click{point,..}]
+        if (point.x-0.5).abs()<0.02 && (point.y-0.5).abs()<0.02));
+    assert_eq!(server.count(), 2);
+    assert!(server.context(1).contains("Save"), "{}", server.context(1));
+    for (_, body) in server.requests.lock().unwrap().iter() {
+        let system = body["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(system.starts_with("You are Freefall"));
+        assert_eq!(body["contents"][0]["parts"].as_array().unwrap().len(), 2);
+    }
+
+    let server = Server::start(vec![chat(&["type \"hello\"\ndone \"Typed.\"\n"])]).await;
+    let job = Job::with_mode(
+        &server,
+        OPENAI,
+        "vision",
+        FREEFALL,
+        ExecutionMode::StepConfirm,
+    )
+    .await;
+    job.give("Type hello").await;
+    assert_eq!(job.end().await, SessionState::Reviewing);
+    assert!(job.inputs().is_empty());
+    job.confirm().await;
+    job.finish().await;
+    assert_eq!(job.typed(), ["hello"]);
+    assert_eq!(job.replies(), ["Typed."]);
+
+    // A rejection must cancel the rest of the stream and release Freefall's
+    // acting lock so that a new job can run in the same session.
+    let server = Server::start(vec![
+        chat(&["press ctrl+w\ntype \"wrong window\"\ndone \"Closed.\"\n"]),
+        chat(&["type \"new job\"\ndone \"New job.\"\n"]),
+    ])
+    .await;
+    let job = Job::start(&server, OPENAI, "vision", FREEFALL).await;
+    job.give("Close the window containing the report.").await;
+    assert_eq!(job.end().await, SessionState::Reviewing);
+    let id = job.control.status().await.unwrap().review_id.unwrap();
+    job.control.cancel_review(id).await.unwrap();
+    assert_eq!(job.state().await, SessionState::Paused);
+    job.control.resume().await.unwrap();
+    assert!(job.inputs().is_empty());
+    job.give("Type new job").await;
+    // The fake desktop has no evidence of which field holds focus.
+    job.confirm().await;
+    job.finish().await;
+    assert_eq!(job.typed(), ["new job"]);
+    assert_eq!(server.count(), 2);
+
+    let server = Server::start(vec![
+        chat(&["click 22 10\n"]),
+        chat(&["say \"Click the button near the top.\"\n"]),
+    ])
+    .await;
+    let job = Job::with_mode(&server, OPENAI, "vision", FREEFALL, ExecutionMode::Guide).await;
+    job.give("Click the button for me").await;
+    job.finish().await;
+    assert!(job.inputs().is_empty());
+    assert_eq!(job.replies(), ["Click the button near the top."]);
+
+    let server = Server::start(vec![chat(&["click 32 24\ntype \"x\"\ndone \"Planned\"\n"])]).await;
+    let job = Job::with_mode(&server, OPENAI, "vision", FREEFALL, ExecutionMode::DryRun).await;
+    job.give("Type x").await;
+    job.finish().await;
+    assert!(job.inputs().is_empty());
+    assert_eq!(server.count(), 1);
+}
+
+#[tokio::test]
+async fn annotation_and_prose_do_not_complete_a_click_request() {
+    let server = Server::start(vec![
+        chat(&["I will do that."]),
+        chat(&["box 4 4 20 10 \"Save\"\ndone \"Clicked it.\"\n"]),
+        chat(&["click 10 10\ndone \"Selected Save.\"\n"]),
+    ])
+    .await;
+    let job = Job::start(&server, OPENAI, "vision", "").await;
+    job.give("Could you click Save?").await;
+    job.finish().await;
+    assert_eq!(server.count(), 3);
+    assert!(server.context(2).contains("No desktop action ran"));
+    assert!(matches!(job.inputs()[..], [Primitive::Click { .. }]));
+    assert_eq!(job.replies(), ["Selected Save."]);
+}
+
+#[tokio::test]
+async fn clarification_waits_for_the_user_without_more_requests() {
+    let server = Server::start(vec![chat(&["say \"Which file should I open?\"\n"])]).await;
+    let job = Job::start(&server, OPENAI, "vision", "").await;
+    job.give("Open the file").await;
+    job.finish().await;
+    assert_eq!(server.count(), 1);
+    assert!(job.inputs().is_empty());
+    assert_eq!(job.replies(), ["Which file should I open?"]);
+}
+
+#[tokio::test]
+async fn a_request_for_directions_rejects_an_unrequested_click() {
+    let server = Server::start(vec![
+        chat(&["click 10 10\ntype \"never\"\n"]),
+        chat(&["say \"At the top left.\"\nbox 4 4 20 10 \"Save\"\n"]),
+    ])
+    .await;
+    let job = Job::start(&server, OPENAI, "vision", "").await;
+    job.give("Where is Save?").await;
+    job.finish().await;
+    assert!(job.inputs().is_empty());
+    assert!(server.context(1).contains("without operating the app"));
+    assert_eq!(job.replies(), ["At the top left."]);
+}
+
+#[tokio::test]
+async fn an_unchanged_click_needs_a_second_look_before_claiming_success() {
+    let server = Server::start(vec![
+        chat(&["click 12 12\ndone \"Opened the panel.\"\n"]),
+        chat(&["say \"The panel did not open. Is this the right window?\"\n"]),
+    ])
+    .await;
+    let job = Job::start(&server, OPENAI, "vision", "").await;
+    job.desk.responsive.store(false, Ordering::Relaxed);
+    job.give("click to open the panel").await;
+    job.finish().await;
+    assert!(
+        server
+            .context(1)
+            .contains("no visible effect after settling")
+    );
+    assert_eq!(job.inputs().len(), 1);
+    assert_eq!(
+        job.replies(),
+        ["The panel did not open. Is this the right window?"]
+    );
+}
+
+#[tokio::test]
+async fn repeated_text_is_not_appended_twice_across_turns() {
+    let server = Server::start(vec![
+        chat(&["type \"draft\"\n"]),
+        chat(&["type \"draft\"\ndone \"Duplicated\"\n"]),
+        chat(&["done \"The draft is there.\"\n"]),
+    ])
+    .await;
+    let job = Job::start(&server, OPENAI, "vision", "").await;
+    job.give("type draft").await;
+    job.finish().await;
+    assert!(server.context(2).contains("already typed"));
+    assert_eq!(job.typed(), ["draft"]);
+    assert_eq!(job.replies(), ["The draft is there."]);
+}
+
+#[tokio::test]
+async fn provider_progress_is_temporary_and_not_part_of_the_answer() {
+    let server = Server::start(vec![
+        raw("503 Service Unavailable", "application/json", "{}"),
+        chat(&["say \"Hello!\"\n"]),
+    ])
+    .await;
+    let job = Job::start(&server, OPENAI, "vision", "").await;
+    job.give("hi").await;
+    timeout(Duration::from_secs(4), async {
+        loop {
+            let chat = job.desk.chat.lock().unwrap().clone();
+            if chat.is_some_and(|c| {
+                c.progress
+                    .as_deref()
+                    .is_some_and(|s| s.contains("Retrying"))
+            }) {
+                break;
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    job.finish().await;
+    assert_eq!(job.replies(), ["Hello!"]);
+    assert!(
+        job.desk
+            .chat
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .progress
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn third_identical_click_on_an_unchanged_screen_is_not_posted() {
+    let server = Server::start(vec![
+        chat(&["click 16 16\n"]),
+        chat(&["click 16 16\n"]),
+        chat(&["click 16 16\ndone \"Finished\"\n"]),
+        chat(&["say \"The app is not responding. What should I try next?\"\n"]),
+    ])
+    .await;
+    let job = Job::start(&server, OPENAI, "vision", "").await;
+    job.desk.responsive.store(false, Ordering::Relaxed);
+    job.give("click the menu").await;
+    job.finish().await;
+    assert_eq!(job.inputs().len(), 2);
+    assert!(
+        server
+            .context(3)
+            .contains("twice left the screen unchanged")
+    );
+    assert_eq!(
+        job.replies(),
+        ["The app is not responding. What should I try next?"]
+    );
+}
+
+#[tokio::test]
+async fn local_shortcut_reports_the_result_without_a_model_request() {
+    let server = Server::start(vec![]).await;
+    let job = Job::start(&server, OPENAI, "vision", "").await;
+    job.give("scroll down half a page").await;
+    job.finish().await;
+    assert_eq!(server.count(), 0);
+    assert!(matches!(
+        job.inputs()[..],
+        [Primitive::Scroll { delta: -4, .. }]
+    ));
+    let chat = job.desk.chat.lock().unwrap().clone().unwrap();
+    assert_eq!(chat.asked.as_deref(), Some("scroll down half a page"));
+    assert!(chat.said.is_some());
 }

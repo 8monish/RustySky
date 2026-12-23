@@ -161,7 +161,12 @@ impl Codec for Gemini {
         if let Some(thinking) = thinking {
             body["generationConfig"]["thinkingConfig"] = thinking;
         }
-        cfg.transport.gemini_stream().json(&body)
+        let request = if prompt.buffered {
+            cfg.transport.post("")
+        } else {
+            cfg.transport.gemini_stream()
+        };
+        request.json(&body)
     }
 
     fn absorb(&self, reply: &mut Reply, mut record: Value) -> Result<bool, AttemptError> {

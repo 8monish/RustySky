@@ -4,7 +4,8 @@ use std::{io, path::Path};
 use rustysky::{
     config::{
         AppConfig, CredentialsStore, EnvFileStore, ModelEdit, ProviderConfig, RoleRoute,
-        SecretSource, SecretValue, persist::save_model_edit,
+        SecretSource, SecretValue, effective_model_id,
+        persist::{PreferencesPatch, save_model_edit, save_preferences},
     },
     models::{Catalog, ModelError},
 };
@@ -293,6 +294,16 @@ pub fn save(
     if name == "custom" && provider.endpoint.is_none() {
         return Err("Enter the address of the server".into());
     }
+    if key.trim().is_empty()
+        && let Some(original) = choices(&app, role)
+            .into_iter()
+            .filter_map(|c| c.provider)
+            .find(|(id, _)| id == &name)
+        && changed_address(&provider, &original.1)
+        && key_status(store, &original.1) != KeyStatus::NotNeeded
+    {
+        return Err("Enter a new key for the changed address".into());
+    }
     if provider.model.is_none() && Catalog::builtin().effective_model(&provider).is_none() {
         return Err("Choose a model first".into());
     }
@@ -343,6 +354,122 @@ pub fn save(
         }
     }
     Ok(saved)
+}
+
+pub fn changed_address(provider: &ProviderConfig, original: &ProviderConfig) -> bool {
+    fn address(p: &ProviderConfig) -> Option<&str> {
+        p.endpoint
+            .as_deref()
+            .map(|s| s.trim().trim_end_matches('/'))
+            .filter(|s| !s.is_empty())
+    }
+    address(provider) != address(original)
+}
+
+/// Pin the selected model without changing the active provider. A new key
+/// always gets a separate reference, including its environment override.
+pub fn save_fallback(
+    path: &Path,
+    store: &EnvFileStore,
+    mut name: String,
+    mut provider: ProviderConfig,
+    key: &str,
+) -> Result<AppConfig, String> {
+    let mut app = load(path)?;
+    let key = key.trim();
+    let model = effective_model_id(&provider)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("Choose a model first")?
+        .to_owned();
+    provider.model = Some(model.clone());
+    provider.endpoint = provider
+        .endpoint
+        .map(|s| s.trim().trim_end_matches('/').to_owned())
+        .filter(|s| !s.is_empty());
+    if name == "custom" && provider.endpoint.is_none() {
+        return Err("Enter the address of the server".into());
+    }
+    let text = |e: ModelError| e.to_string();
+    let mut new_key = None;
+    if !key.is_empty() {
+        let names = store.names().map_err(text)?;
+        for i in 1.. {
+            let candidate = if i == 1 {
+                name.clone()
+            } else {
+                format!("{name}-{i}")
+            };
+            let reference = format!("RUSTYSKY_FALLBACK_{i}_KEY");
+            if !app.providers.contains_key(&candidate)
+                && !names.contains(&reference)
+                && std::env::var_os(&reference).is_none()
+                && !app.providers.values().any(|p| {
+                    p.credential_name.as_ref() == Some(&reference)
+                        || p.api_key_env.as_ref() == Some(&reference)
+                })
+            {
+                name = candidate;
+                provider.credential_name = Some(reference.clone());
+                provider.api_key_env = Some(reference.clone());
+                new_key = Some(reference);
+                break;
+            }
+        }
+    } else {
+        let original = choices(&app, Role::Brain)
+            .into_iter()
+            .filter_map(|c| c.provider)
+            .find(|(id, _)| id == &name)
+            .ok_or("Choose a provider first")?
+            .1;
+        if changed_address(&provider, &original)
+            && key_status(store, &original) != KeyStatus::NotNeeded
+        {
+            return Err("Enter a new key for the changed address".into());
+        }
+        if app.providers.contains_key(&name) && changed_address(&provider, &original) {
+            return Err("Add the new address as a separate provider".into());
+        }
+        store
+            .resolve(&provider)
+            .map_err(|_| "Enter a valid key for this provider")?;
+    }
+    let add = !app.providers.contains_key(&name);
+    if add {
+        app.providers.insert(name.clone(), provider.clone());
+    }
+    for route in std::iter::once(&app.routing.brain).chain(&app.control.freefall_fallbacks) {
+        if route.provider() == name
+            && app
+                .active_provider("brain", route)
+                .map_err(text)?
+                .is_some_and(|p| effective_model_id(&p) == Some(model.as_str()))
+        {
+            return Err("This model is already in the list or active".into());
+        }
+    }
+    app.control.freefall_fallbacks.push(RoleRoute::WithModel {
+        provider: name.clone(),
+        model,
+    });
+    app.validate().map_err(text)?;
+    if let Some(reference) = new_key {
+        store
+            .store(&reference, &SecretValue::new(key))
+            .map_err(text)?;
+    }
+    if add {
+        save_model_edit(path, ModelEdit::Add { name, provider }).map_err(|e| e.to_string())?;
+    }
+    save_preferences(
+        path,
+        &PreferencesPatch {
+            freefall_fallbacks: Some(app.control.freefall_fallbacks),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn bind(role: Role, route: RoleRoute) -> ModelEdit {
@@ -494,6 +621,65 @@ mod tests {
         let app = save(&path, &store, Role::Brain, None, "").unwrap();
         assert_eq!(app.routing.brain.provider(), "disabled");
         assert!(app.providers.contains_key("openrouter"));
+    }
+
+    #[test]
+    fn fallbacks_pin_their_model_and_keep_each_key_separate() {
+        let (_dir, path, store) = files();
+        let (name, mut primary) = pick(&AppConfig::default(), Role::Brain, "openrouter");
+        primary.model = Some("first".into());
+        let app = save(
+            &path,
+            &store,
+            Role::Brain,
+            Some((name.clone(), primary)),
+            "primary-test-value",
+        )
+        .unwrap();
+        let mut backup = app.providers[&name].clone();
+        backup.model = Some("second".into());
+        let saved = save_fallback(&path, &store, name.clone(), backup.clone(), "").unwrap();
+        assert!(save_fallback(&path, &store, name.clone(), backup.clone(), "").is_err());
+        assert_eq!(saved.control.freefall_fallbacks.len(), 1);
+        let saved = save_fallback(
+            &path,
+            &store,
+            name.clone(),
+            backup.clone(),
+            "extra-test-value",
+        )
+        .unwrap();
+        assert_eq!(saved.routing.brain.provider(), name);
+        assert_eq!(saved.providers[&name].model.as_deref(), Some("first"));
+        let fallbacks = &saved.control.freefall_fallbacks;
+        assert_eq!(fallbacks.len(), 2);
+        assert_eq!(fallbacks[0].provider(), name);
+        assert_ne!(fallbacks[1].provider(), name);
+        let key_for = |route| {
+            store
+                .resolve(&saved.active_provider("brain", route).unwrap().unwrap())
+                .unwrap()
+                .0
+                .unwrap()
+                .expose()
+                .to_owned()
+        };
+        assert_eq!(key_for(&fallbacks[0]), "primary-test-value");
+        assert_eq!(key_for(&fallbacks[1]), "extra-test-value");
+        let source = std::fs::read_to_string(&path).unwrap();
+        assert!(!source.contains("test-value"));
+        backup.endpoint = Some("https://other.example".into());
+        assert!(save_fallback(&path, &store, name, backup, "").is_err());
+        let result = save_preferences(
+            &path,
+            &PreferencesPatch {
+                freefall_fallbacks: Some(vec![]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(result.control.freefall_fallbacks.is_empty());
+        assert_eq!(store.names().unwrap().len(), 2);
     }
 
     #[test]

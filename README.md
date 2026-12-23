@@ -7,7 +7,7 @@ An open alternative to OpenAI's Skydive, written in Rust. Press a shortcut, say 
 - **Your model.** Run one on your own computer with Ollama, LM Studio, llama.cpp or vLLM, or use a key for OpenAI, Anthropic, Google Gemini, DeepSeek, Cerebras, OpenRouter, Groq, Mistral or xAI. Any other server that speaks the OpenAI format works too.
 - **Your other AI apps.** Claude Code, Codex, Cursor, OpenCode, Antigravity and any MCP client can use the same screen, mouse and keyboard.
 - **You stay in charge.** Move the mouse or type and it lets go. Press Esc twice and it stops. Risky actions wait for your confirmation.
-- **Fast.** One native process. No browser engine, no Python, no Node.
+- **Desktop engines.** Run the native Script or Tools engine, or use the upstream Freefall planner in an isolated local Python environment.
 
 RustySky is not affiliated with OpenAI. It is built on [DeskDive](https://github.com/lymvista/DeskDive), which provides the desktop control engine.
 
@@ -58,7 +58,29 @@ Then open `target/release/rustysky-app`.
 
 Keep the three files in the same folder.
 
+### Use the Freefall engine
+
+In a Windows source checkout, run `py -3.13 -I engine/freefall/setup.py --install-to target/release` after building. For a Windows ZIP containing the engine folder, run `py -3.13 -I engine/freefall/setup.py` in the extracted directory. See the [setup guide](engine/freefall/README.md) for requirements.
+
+Choose **Settings → Desktop engine → Freefall** and restart RustySky. Choose a vision model for screen questions and actions. Freefall plans the steps. RustySky sends requests to your configured model, checks each action and displays replies and confirmation cards. The Sky overlay uses springs and glass effects adapted from [rust-glass](https://github.com/MasterKPG/rust-glass).
+
+For automatic failover, choose another vision model under **Model**, then select **Save as fallback**. Reuse the saved key by leaving the key field blank or enter a separate one. Set the order under **Automatic fallbacks** and restart once. On a rate limit, RustySky can send the same question, recent conversation and screen image to the next provider. Only add providers you trust with this data. See [fallback settings](docs/configuration.md#freefall-fallbacks).
+
+On Linux and macOS, use the portable `.tar.gz` archive for Freefall. Extract it into a writable folder and run `python3 -I engine/freefall/setup.py` there. The system packages and macOS disk images run the native engines.
+
+### Give RustySky context
+
+Turn on **Settings → Memory** and restart if prompted. Type `remember My project uses Firefox for browser tests` in the bar to save a fact across sessions. Use **Memory → Manage** to review, edit or remove individual lines. When enabled, notes go to the selected model and any fallback used for the job. Keep private information out. Use **Custom instructions** for standing directions.
+
+For screen jobs, Freefall and Script automatically select one of [six built-in skills](skills/desktop) from the current request. Try “Where is the export button?” followed by “Click that button now.” RustySky uses the earlier exchange to identify the target and checks the latest image for its position. Other skills cover reading the screen, entering text, diagnosing errors and verifying changes. These skills work with your existing model and respect Guide mode and local confirmations.
+
 ## Use it
+
+Try asking **“Where is Save?”** The model can point it out on your screen and answer above the Sky bar. Follow up with **“Click it now”** to ask it to act. Choose **Guide** mode if you want explanations and drawings while keeping all clicks and typing under your control.
+
+![A user question and RustySky's reply above the Sky bar](docs/images/sky-chat.png)
+
+Some commands work locally without waiting for a model. Try **“Open Notepad”** on Windows, **“Scroll down half a page”**, or **“New tab”** in a browser. Longer requests go to your model. The Sky bar shows when it is waiting, retrying, or checking an action.
 
 | To | Do this |
 | --- | --- |

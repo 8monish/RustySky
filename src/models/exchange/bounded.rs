@@ -144,6 +144,8 @@ pub(in crate::models) struct Prompt<'a> {
     pub reference: &'a str,
     /// Leave out optional settings that the server has just refused.
     pub relaxed: bool,
+    /// Retry a failed stream with a single response if the codec supports it.
+    pub buffered: bool,
 }
 
 pub(in crate::models) trait Codec: Clone + Send + Sync + 'static {
@@ -202,7 +204,7 @@ pub(in crate::models) struct Settings {
     pub(super) vision: Vision,
     pub(super) timeout_secs: Option<u64>,
     /// Drive the desktop with the command script instead of tool calls.
-    pub(super) script: bool,
+    pub(in crate::models) engine: crate::config::Engine,
     blocks: bool,
     still: bool,
     pub(super) billing: Billing,
@@ -214,6 +216,7 @@ type Sessions = Mutex<HashMap<String, Arc<Mutex<Transcript>>>>;
 #[derive(Clone)]
 pub(in crate::models) struct Client<C> {
     pub(super) config: Settings,
+    pub(super) pool: Option<Arc<super::scripted::failover::Pool>>,
     pub(super) codec: C,
     pub(super) sessions: Arc<Sessions>,
 }
@@ -329,13 +332,14 @@ impl<C: Codec> Client<C> {
                 cache: profile.cache.clone().unwrap_or_default(),
                 vision: vision.validate()?,
                 timeout_secs: profile.timeout_secs,
-                script: false,
+                engine: crate::config::Engine::Tools,
                 blocks: false,
                 still: false,
                 billing: Billing::default(),
                 usage: UsageMeter::default(),
             },
             codec,
+            pool: None,
             sessions: Arc::default(),
         })
     }
@@ -356,8 +360,8 @@ impl<C: Codec> Client<C> {
     }
 
     /// Bind the engine that plans desktop steps for this client.
-    pub(in crate::models) fn scripted(mut self, script: bool) -> Self {
-        self.config.script = script;
+    pub(in crate::models) fn with_engine(mut self, engine: crate::config::Engine) -> Self {
+        self.config.engine = engine;
         self
     }
 
@@ -544,11 +548,11 @@ impl<C: Codec> Brain for Client<C> {
         self.config.usage.snapshot()
     }
     fn paces_steps(&self) -> bool {
-        self.config.script
+        self.config.engine != crate::config::Engine::Tools
     }
 
     fn open(&self, mut ctx: Ctx, input: Input<BrainInput>) -> Output<BrainEvent> {
-        if self.config.script {
+        if self.paces_steps() {
             return super::scripted::open(self.clone(), ctx, input);
         }
         let mut client = self.clone();

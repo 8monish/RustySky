@@ -11,7 +11,7 @@ use super::{
     brain::{chat::Protocol, transport::Transport},
     decider,
     exchange::{
-        bounded,
+        Alternative, bounded,
         usage::{Billing, SessionMeter},
     },
     motor, speech, verify, wire,
@@ -465,13 +465,13 @@ impl Selected {
         ))
     }
 
-    fn http_brain<C: bounded::Codec>(
+    fn http_client<C: bounded::Codec>(
         &self,
         (codec, transport): (C, Transport),
         motor: brain::MotorMode,
         blocks: bool,
-        script: bool,
-    ) -> Result<Arc<dyn Brain>, ModelError> {
+        engine: crate::config::Engine,
+    ) -> Result<bounded::Client<C>, ModelError> {
         let client = bounded::Client::create(
             codec,
             transport.with_http_headers(&self.billing),
@@ -479,9 +479,29 @@ impl Selected {
             motor,
             self.vision.clone(),
         )?;
-        Ok(Arc::new(
-            client.routed(self.billing.clone(), blocks).scripted(script),
-        ))
+        Ok(client
+            .routed(self.billing.clone(), blocks)
+            .with_engine(engine))
+    }
+
+    fn alternative(&self) -> Result<Alternative, ModelError> {
+        let engine = crate::config::Engine::Freefall;
+        let motor = brain::MotorMode::Direct;
+        Ok(match self.billing.route().map(|route| route.protocol) {
+            Some(WireProtocol::GeminiHttp) => Alternative::Gemini(self.http_client(
+                brain::gemini_http::GeminiHttp::wire(&self.profile, self.key())?,
+                motor,
+                false,
+                engine,
+            )?),
+            Some(WireProtocol::OpenAiResponses) => Alternative::Responses(self.http_client(
+                brain::responses::Responses::wire(&self.profile, self.key())?,
+                motor,
+                false,
+                engine,
+            )?),
+            _ => Alternative::Chat(self.http_client(self.chat_wire()?, motor, false, engine)?),
+        })
     }
 }
 
@@ -538,7 +558,11 @@ pub fn build_models(config: &RoutingConfig) -> Result<ModelBundle, ModelError> {
         Arc::new(NoopDecider),
         verifier,
         !matches!(profile.adapter.as_str(), "disabled" | "os"),
-        Acting::default(),
+        Acting {
+            blocks: false,
+            engine: crate::config::Engine::Tools,
+            fallbacks: vec![],
+        },
     )
 }
 
@@ -564,8 +588,8 @@ impl super::ResolvedRoute {
 }
 
 impl super::RoutePlan {
-    pub fn bind<'a>(
-        &'a self,
+    pub fn bind(
+        &self,
         app: &crate::config::AppConfig,
         store: &dyn crate::config::CredentialsStore,
         meter: Option<SessionMeter>,
@@ -586,8 +610,8 @@ impl super::RoutePlan {
             }
             Billing::new(&route, &meter, &pending)
         };
-        let mut gateways: Vec<(&super::ResolvedRoute, Arc<aggregate::Gateway>)> = Vec::new();
-        let mut select = |route: &'a super::ResolvedRoute| -> Result<Selected, ModelError> {
+        let mut gateways: Vec<(super::ResolvedRoute, Arc<aggregate::Gateway>)> = Vec::new();
+        let mut select = |route: &super::ResolvedRoute| -> Result<Selected, ModelError> {
             let mut provider = app
                 .providers
                 .get(&route.provider_name)
@@ -625,7 +649,7 @@ impl super::RoutePlan {
                         key.as_ref().map(|s| s.0.as_str()),
                         billing.clone(),
                     )?;
-                    gateways.push((route, gateway.clone()));
+                    gateways.push((route.clone(), gateway.clone()));
                     Some(gateway)
                 }
             } else {
@@ -649,6 +673,36 @@ impl super::RoutePlan {
             BrainPlan::Disabled => Selected::builtin("disabled"),
             BrainPlan::Remote(r) => select(r)?,
         };
+        // The provider list may contain unrelated keys. Only explicitly
+        // selected alternatives may receive a task, history and screenshot.
+        let mut fallbacks = Vec::new();
+        if app.control.engine == crate::config::Engine::Freefall
+            && let BrainPlan::Remote(primary) = &self.brain
+        {
+            let mut routes = vec![primary.clone()];
+            for choice in &app.control.freefall_fallbacks {
+                let Some(mut provider) = app.active_provider("brain", choice)? else {
+                    continue;
+                };
+                provider.timeout_secs = provider.timeout_secs.or(app.control.model_timeout_secs);
+                let route = super::Catalog::builtin().resolve_provider(
+                    choice.provider(),
+                    &provider,
+                    super::CapabilityRole::Brain,
+                )?;
+                if routes.iter().any(|other| other.same_wire(&route)) {
+                    continue;
+                }
+                match select(&route) {
+                    Ok(selected) => fallbacks.push(selected.alternative()?),
+                    Err(ModelError::MissingEnv { .. }) => {
+                        tracing::warn!("Skipping a Freefall fallback with no saved credential");
+                    }
+                    Err(error) => return Err(error),
+                }
+                routes.push(route);
+            }
+        }
         let motor = match &self.motor {
             MotorPlan::Direct => Selected::builtin("direct"),
             MotorPlan::Remote(r) => select(r)?,
@@ -721,17 +775,18 @@ impl super::RoutePlan {
             ),
             Acting {
                 blocks: app.control.action_block_enabled,
-                script: app.control.engine == crate::config::Engine::Script,
+                engine: app.control.engine,
+                fallbacks,
             },
         )
     }
 }
 
 /// How an HTTP Brain acts on the desktop.
-#[derive(Clone, Copy, Default)]
 struct Acting {
     blocks: bool,
-    script: bool,
+    engine: crate::config::Engine,
+    fallbacks: Vec<Alternative>,
 }
 
 fn assemble_bundle(
@@ -741,7 +796,11 @@ fn assemble_bundle(
     decider: Arc<dyn Decider>,
     verify: Arc<dyn Verify>,
     visual_verification: bool,
-    Acting { blocks, script }: Acting,
+    Acting {
+        blocks,
+        engine,
+        fallbacks,
+    }: Acting,
 ) -> Result<ModelBundle, ModelError> {
     let speech_profile = speech_route.for_role("openai-transcribe")?;
     let brain_profile = brain_route.for_role("openai-compat")?;
@@ -812,29 +871,42 @@ fn assemble_bundle(
             brain::gemini_live::Live::with_motor(&brain_profile, key, motor_mode, vision)?
                 .routed(billing, blocks),
         ),
-        Some(WireProtocol::GeminiHttp) => brain_route.http_brain(
-            brain::gemini_http::GeminiHttp::wire(&brain_profile, key)?,
-            motor_mode,
-            blocks,
-            script,
-        )?,
-        Some(WireProtocol::OpenAiResponses) => brain_route.http_brain(
-            brain::responses::Responses::wire(&brain_profile, key)?,
-            motor_mode,
-            blocks,
-            script,
-        )?,
+        Some(WireProtocol::GeminiHttp) => Arc::new(
+            brain_route
+                .http_client(
+                    brain::gemini_http::GeminiHttp::wire(&brain_profile, key)?,
+                    motor_mode,
+                    blocks,
+                    engine,
+                )?
+                .with_fallbacks(fallbacks),
+        ),
+        Some(WireProtocol::OpenAiResponses) => Arc::new(
+            brain_route
+                .http_client(
+                    brain::responses::Responses::wire(&brain_profile, key)?,
+                    motor_mode,
+                    blocks,
+                    engine,
+                )?
+                .with_fallbacks(fallbacks),
+        ),
         _ if brain_profile.adapter == "disabled" => brain::build(&brain_profile, None)?,
         _ if billing
             .route()
             .is_some_and(|route| !route.http_headers.is_empty()) =>
         {
-            brain_route.http_brain(brain_route.chat_wire()?, motor_mode, blocks, script)?
+            Arc::new(
+                brain_route
+                    .http_client(brain_route.chat_wire()?, motor_mode, blocks, engine)?
+                    .with_fallbacks(fallbacks),
+            )
         }
         _ => Arc::new(
             brain::chat::Chat::new_with_motor(&brain_profile, key, motor_mode, vision)?
                 .routed(billing, blocks)
-                .scripted(script),
+                .with_engine(engine)
+                .with_fallbacks(fallbacks),
         ),
     };
     let timeout = brain_route

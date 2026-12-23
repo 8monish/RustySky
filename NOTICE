@@ -7,6 +7,10 @@ MIT OR Apache-2.0 licenses. The project was renamed and its interface,
 application mode and settings were changed. RustySky is not affiliated with
 or endorsed by the DeskDive authors or OpenAI.
 
+Sky uses adapted portions of rust-glass 0.4.0
+(https://github.com/MasterKPG/rust-glass), Copyright (c) 2026 Mohammad Amara,
+under the MIT License. See THIRD_PARTY_LICENSES/rust-glass-MIT.txt.
+
 The notices below come from DeskDive and still apply, except where they name
 RustySky's own additions.
 
@@ -31,8 +35,13 @@ freefall
 Copyright (c) 2026 Freefall contributors
 https://github.com/walidboulanouar/freefall
 Streaming actions and separate verification. MIT.
-RustySky includes adapted code from it: crates/lines, and the planner prompt and
-turn rules in src/models/brain/script.rs and src/models/exchange/scripted.rs.
+engine/freefall/upstream.zip contains the unmodified Python package from
+Freefall 0.3.0, commit 5eacc6ac6225f3ae2a6d122ddeb70dbf8dff1f9d. The MIT
+license is included in the archive and in THIRD_PARTY_LICENSES/freefall-MIT.txt.
+RustySky includes adapted code from it in crates/lines, src/control/instant.rs,
+src/models/brain/script.rs, src/models/exchange/scripted.rs and
+src/models/exchange/scripted/freefall.rs. The shortcut, completion and repeat
+checks are based on Freefall commit 5eacc6ac6225f3ae2a6d122ddeb70dbf8dff1f9d.
 
 OPENDIVE
 https://github.com/the-ternellius/OPENDIVE
@@ -112,6 +121,7 @@ OPENDIVE, Steelman-Labs/dexter, self_cell and r-efi as indicated above.
 THIRD_PARTY_LICENSES/OFL-1.1.txt applies to Noto Emoji, listed under egui below.
 THIRD_PARTY_LICENSES/open-skydive-MIT.txt
 THIRD_PARTY_LICENSES/freefall-MIT.txt
+THIRD_PARTY_LICENSES/rust-glass-MIT.txt
 THIRD_PARTY_LICENSES/crossterm-MIT.txt
 THIRD_PARTY_LICENSES/ratatui-MIT.txt
 THIRD_PARTY_LICENSES/compact_str-MIT.txt
