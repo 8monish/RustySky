@@ -539,6 +539,9 @@ impl<C: Codec> Client<C> {
 }
 
 impl<C: Codec> Brain for Client<C> {
+    fn chat_models(&self) -> Vec<String> {
+        self.pool.as_ref().map_or_else(Vec::new, |p| p.labels())
+    }
     fn retire_session<'a>(&'a self, session_id: &'a str) -> futures::future::BoxFuture<'a, ()> {
         Box::pin(async move {
             self.sessions.lock().await.remove(session_id);

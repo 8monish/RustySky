@@ -46,12 +46,15 @@ use crate::overlay::{ConfirmPreview, HudTarget, Overlay, OverlayError, OverlaySh
 // reference text, never another BrainInput or a source of execution authority.
 tokio::task_local! {
     pub(crate) static INTERRUPTED_REQUEST: Option<Arc<str>>;
+    pub(crate) static DESKTOP_CHAT: Option<crate::config::sessions::SessionBook>;
 }
 
 /// Larger values are more cautious. Combining restrictions uses `max`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionMode {
+    /// Direct execution is limited to requests from the desktop composer.
+    Automatic,
     #[default]
     Standard,
     #[serde(alias = "step-confirm")]
@@ -646,6 +649,15 @@ enum Control {
     ClientStatus(Reply<(ControlStatus, Option<StillExportNotice>)>),
     Subscribe(Reply<broadcast::Receiver<SessionEvent>>),
     Command(CommandOrigin, String, CommandReply),
+    ChangeChat(uuid::Uuid, crate::config::sessions::Change, Reply<()>),
+    ChatCommand(
+        GrantId,
+        uuid::Uuid,
+        String,
+        Option<crate::config::sessions::Assignment>,
+        Reply<CommandOutcome>,
+    ),
+    CancelChat(GrantId, Reply<()>),
     ResetSession(SessionResetReason, Reply<SessionResetOutcome>),
     Pause(PauseCause, Reply<()>),
     SetExecutionMode(ExecutionMode, Reply<()>),
@@ -659,6 +671,7 @@ enum Control {
     BeginEdit(Reply<()>),
     OpenEditor(Reply<()>),
     Resume(Reply<()>),
+    ResumeLocal(Reply<()>),
     ReconnectMonitor(Reply<()>),
     AcquireGrant(
         GrantOwner,
@@ -686,6 +699,7 @@ pub type ReviewOutcome = (u64, Result<ResultMsg, Arc<ControlError>>);
 /// Optional process-level adapters injected by the executable or daemon host.
 #[derive(Clone, Default)]
 pub struct ControlRuntime {
+    pub chats: Option<crate::config::sessions::SessionBook>,
     pub pricing: Option<Arc<dyn Fn(crate::models::brain::Usage) -> Option<u64> + Send + Sync>>,
     pub session_meter: Option<crate::models::SessionMeter>,
     pub telemetry: Option<(Arc<dyn crate::telemetry::TelemetrySink>, String, String)>,
@@ -698,6 +712,7 @@ pub struct ControlRuntime {
 /// Clones address the same owner. Only start_control creates a session.
 #[derive(Clone, Debug)]
 pub struct ControlHandle {
+    pub(crate) chats: Option<crate::config::sessions::SessionBook>,
     pub(crate) interrupt_on_external_input: bool,
     brain_disabled: bool,
     speech_available: bool,
@@ -748,6 +763,7 @@ impl ControlHandle {
         let interrupt_on_external_input = config.interrupt_on_external_input;
         let brain_disabled = crate::models::brain::is_disabled(&models.brain);
         let speech_available = audio.is_some() && models.capabilities.speech_input;
+        let chats = runtime.chats.clone();
         let mut owner = owner::Owner::new(config, desktop, overlay, audio, models, runtime);
         let outcomes = owner.outcomes.clone();
         owner.listen();
@@ -755,6 +771,7 @@ impl ControlHandle {
         owner.refresh_local_panel();
         tokio::spawn(owner.run(control_rx, request_rx, inputs, hud));
         Ok(Self {
+            chats,
             interrupt_on_external_input,
             brain_disabled,
             speech_available,
@@ -815,6 +832,31 @@ impl ControlHandle {
             Control::Command(CommandOrigin::LocalText, text, CommandReply::Accepted(tx))
         })
         .await
+    }
+
+    pub(crate) async fn change_chat(
+        &self,
+        id: uuid::Uuid,
+        change: crate::config::sessions::Change,
+    ) -> Result<(), ControlError> {
+        ask(&self.controls, |tx| Control::ChangeChat(id, change, tx)).await
+    }
+
+    pub(crate) async fn chat_command(
+        &self,
+        grant: GrantId,
+        id: uuid::Uuid,
+        text: String,
+        assignment: Option<crate::config::sessions::Assignment>,
+    ) -> Result<CommandOutcome, ControlError> {
+        ask(&self.controls, |tx| {
+            Control::ChatCommand(grant, id, text, assignment, tx)
+        })
+        .await
+    }
+
+    pub(crate) async fn cancel_chat(&self, grant: GrantId) -> Result<(), ControlError> {
+        ask(&self.controls, |tx| Control::CancelChat(grant, tx)).await
     }
 
     /// A grant holder waits through review, tool feedback and playback.
@@ -950,6 +992,12 @@ impl ControlHandle {
 
     pub async fn resume(&self) -> Result<(), ControlError> {
         ask(&self.controls, Control::Resume).await
+    }
+
+    // Exclusively for the resident desktop controls. External Resume requests
+    // reactivate the controller without dispatching a local user's task.
+    pub(crate) async fn resume_local(&self) -> Result<(), ControlError> {
+        ask(&self.controls, Control::ResumeLocal).await
     }
 
     pub async fn pause(&self) -> Result<(), ControlError> {

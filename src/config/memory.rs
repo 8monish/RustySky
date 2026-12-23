@@ -72,7 +72,7 @@ pub struct MemoryStore {
     profile: MemoryProfileId,
 }
 
-fn contains_sensitive_memory(text: &str) -> bool {
+pub(super) fn contains_sensitive_memory(text: &str) -> bool {
     if super::looks_secret(text) {
         return true;
     }
@@ -174,6 +174,17 @@ impl MemoryStore {
     }
 
     fn read_private(path: &Path) -> io::Result<Option<(String, fs::Metadata)>> {
+        let result = Self::read_private_text(path, Self::MAX_CHARS * 4)?;
+        if let Some((text, _)) = &result {
+            Self::validate(text)?;
+        }
+        Ok(result)
+    }
+
+    pub(super) fn read_private_text(
+        path: &Path,
+        max_bytes: usize,
+    ) -> io::Result<Option<(String, fs::Metadata)>> {
         let Some(meta) = reject_link(path)? else {
             return Ok(None);
         };
@@ -199,9 +210,11 @@ impl MemoryStore {
         #[cfg(windows)]
         super::acl::check(path)?;
         let mut text = String::new();
-        file.take((Self::MAX_CHARS * 4 + 1) as u64)
+        file.take((max_bytes + 1) as u64)
             .read_to_string(&mut text)?;
-        Self::validate(&text)?;
+        if text.len() > max_bytes {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         Ok(Some((text, meta)))
     }
 
@@ -329,7 +342,7 @@ impl MemoryStore {
     }
 }
 
-fn reject_link(path: &Path) -> io::Result<Option<fs::Metadata>> {
+pub(super) fn reject_link(path: &Path) -> io::Result<Option<fs::Metadata>> {
     let meta = match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         result => result?,

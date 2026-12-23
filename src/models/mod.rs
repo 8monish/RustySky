@@ -41,6 +41,11 @@ pub trait Speech: Send + Sync {
 }
 
 pub trait Brain: Send + Sync {
+    /// Active, credentialed Freefall routes, in failover order.
+    fn chat_models(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     fn supports_pointing(&self) -> bool {
         false
     }

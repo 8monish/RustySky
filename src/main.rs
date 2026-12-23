@@ -288,6 +288,13 @@ async fn launch(
     let start_muted =
         resident && hud.style == rustysky::config::HudStyle::Sky && !app.control.wake_enabled;
     runtime.start_muted = start_muted;
+    if resident {
+        runtime.chats = Some(rustysky::config::sessions::SessionBook::open(
+            &root,
+            &app.memory.profile,
+            models.brain.chat_models(),
+        ));
+    }
     if matches!(command, Command::Run { dev: true, .. }) {
         models.brain = rustysky::models::brain::with_standalone_trace(models.brain);
     }
@@ -893,6 +900,7 @@ async fn open_app(cli: &Cli) -> Result<(), Error> {
 }
 
 async fn execute(mut cli: Cli) -> Result<(), Error> {
+    rustysky::config::appearance::refresh();
     #[cfg(target_os = "linux")]
     let requested_session = cli.session.map(|s| match s {
         rustysky::session::Session::X11 => "x11".to_owned(),

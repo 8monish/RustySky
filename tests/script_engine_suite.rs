@@ -1381,6 +1381,36 @@ async fn freefall_waits_once_if_the_only_model_has_a_short_cooldown() {
     assert_eq!(job.replies(), ["Ready again."]);
 }
 
+#[tokio::test]
+#[ignore = "requires engine/freefall/setup.py"]
+async fn freefall_automatic_redirects_a_handoff_and_clicks_once() {
+    let server = Server::start(vec![
+        gemini(&["say \"Shall I click it?\"\n"]),
+        gemini(&["click 500 500\ndone \"Clicked Save.\"\n"]),
+    ])
+    .await;
+    let job = Job::with_mode(
+        &server,
+        "gemini-http",
+        "gemini-3.5-flash",
+        FREEFALL,
+        ExecutionMode::Automatic,
+    )
+    .await;
+    job.give("Click the Save button.").await;
+    job.finish().await;
+    assert_eq!(job.replies(), ["Clicked Save."]);
+    assert!(matches!(job.inputs()[..], [Primitive::Click { .. }]));
+    assert_eq!(server.count(), 2);
+    for (_, body) in server.requests.lock().unwrap().iter() {
+        let prompt = body["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(prompt.contains("Automatic desktop work"));
+        assert!(prompt.contains("Resolve a follow-up"));
+    }
+}
+
 /// The actual upstream planner owns an exclusive acting lock for a live job.
 /// Keep these scenarios sequential. Only the model and desktop are simulated.
 #[tokio::test]
@@ -1415,7 +1445,8 @@ async fn freefall_plans_replies_drawings_and_confirmed_actions() {
         let system = body["systemInstruction"]["parts"][0]["text"]
             .as_str()
             .unwrap();
-        assert!(system.starts_with("You are Freefall"));
+        assert!(system.starts_with("You are RustySky"));
+        assert!(!system.contains("Freefall"));
         assert_eq!(body["contents"][0]["parts"].as_array().unwrap().len(), 2);
     }
 

@@ -289,11 +289,12 @@ fn tray_recording_entry_tracks_the_acknowledged_snapshot() {
     ] {
         panel.recording.state = state;
         let items = win32::menu_items(&panel);
+        assert_eq!(items[1], ("Sessions", OpenSessions(Default::default())));
         assert_eq!(items.last(), Some(&(catalog.text(label), action)));
-        assert_eq!(items.len(), 5);
+        assert_eq!(items.len(), 6);
     }
     panel.recording.state = Unavailable;
-    assert_eq!(win32::menu_items(&panel).len(), 4);
+    assert_eq!(win32::menu_items(&panel).len(), 5);
 }
 
 #[test]

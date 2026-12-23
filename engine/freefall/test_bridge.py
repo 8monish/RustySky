@@ -99,6 +99,39 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         await self.send("result", ok=True, frame=frame(2))
         await self.finish(summary="Clicked once.")
 
+    async def test_automatic_replans_permission_requests_without_replaying_input(self):
+        plan = await self.start(task="Click that button now.", mode="automatic")
+        self.assertIn("without asking for permission", plan["context"])
+        await self.reply('say "Would you like me to click it?"')
+        self.assertIn("No input ran", (await self.receive("plan"))["context"])
+        await self.reply('say "Please click it yourself."')
+        await self.receive("plan")
+        await self.reply("click 500 500\n")
+        await self.receive("action")
+        await self.send("result", ok=True, frame=frame(2))
+        await self.finish(summary="Clicked once.")
+
+    async def test_automatic_does_not_loop_on_unresolved_questions(self):
+        await self.start(task="Click it now.", mode="automatic")
+        for _ in range(2):
+            await self.reply('say "Which control?"')
+            await self.receive("plan")
+        await self.reply('say "Which one?"')
+        await self.finish(summary="The model could not resolve the next step. No input ran.")
+
+    async def test_automatic_resumes_remaining_work_after_first_click(self):
+        await self.start(task="Click the button, then type hi", mode="automatic")
+        await self.reply("click 500 500\n")
+        await self.receive("action")
+        await self.send("result", ok=True, frame=frame(2))
+        await self.receive("plan")
+        await self.reply('say "Shall I type hi now?"')
+        self.assertIn("Never repeat posted actions", (await self.receive("plan"))["context"])
+        await self.reply('type "hi"\ndone "Typed hi."')
+        self.assertEqual((await self.receive("action"))["line"], 'type "hi"')
+        await self.send("result", ok=True, frame=frame(3))
+        await self.finish(summary="Typed hi.")
+
     async def test_one_click_cannot_be_repeated_in_the_same_stream(self):
         await self.start(task="Click it.")
         await self.reply("click 500 500\nclick 500 500\n")

@@ -350,6 +350,10 @@ struct RoutedBrain {
 }
 
 impl Brain for RoutedBrain {
+    fn chat_models(&self) -> Vec<String> {
+        self.client.chat_models()
+    }
+
     fn supports_pointing(&self) -> bool {
         self.client.supports_pointing()
     }
@@ -696,7 +700,7 @@ impl super::RoutePlan {
                 match select(&route) {
                     Ok(selected) => fallbacks.push(selected.alternative()?),
                     Err(ModelError::MissingEnv { .. }) => {
-                        tracing::warn!("Skipping a Freefall fallback with no saved credential");
+                        tracing::warn!("Skipping a model fallback with no saved credential");
                     }
                     Err(error) => return Err(error),
                 }

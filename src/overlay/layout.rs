@@ -599,7 +599,7 @@ impl PillLayout {
             return if sky.blob.is_some() || !sky.chat.is_empty() {
                 0
             } else {
-                sky.capsule.height / 2
+                self.silhouette().1
             };
         }
         (if self.card.is_some() { 18. } else { 22. } * self.scale).round() as u32

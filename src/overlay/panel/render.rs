@@ -11,16 +11,46 @@ use crate::{
     i18n::measure::measure_width,
     overlay::{
         OverlayError,
-        render::{draw_buffer, face, fill, rounded, stroke},
+        render::{draw_buffer, fill, rounded, stroke},
     },
     recording::{RecordingErrorCode, RecordingState, RecordingStatus},
 };
 
-const INK: Color = Color::rgb(244, 241, 234);
-const SECONDARY: Color = Color::rgb(194, 191, 184);
-const VERMILION: Color = Color::rgb(217, 78, 40);
-const ACTION_INK: Color = Color::rgb(255, 182, 156);
-const PAUSE: Color = Color::rgb(255, 211, 148);
+fn ink() -> Color {
+    if crate::config::appearance::dark() {
+        Color::rgb(233, 236, 234)
+    } else {
+        Color::rgb(30, 36, 36)
+    }
+}
+fn secondary() -> Color {
+    if crate::config::appearance::dark() {
+        Color::rgb(182, 193, 190)
+    } else {
+        Color::rgb(68, 77, 77)
+    }
+}
+fn vermilion() -> Color {
+    if crate::config::appearance::dark() {
+        Color::rgb(221, 143, 134)
+    } else {
+        Color::rgb(155, 57, 56)
+    }
+}
+fn action_ink() -> Color {
+    if crate::config::appearance::dark() {
+        Color::rgb(162, 210, 195)
+    } else {
+        Color::rgb(37, 92, 84)
+    }
+}
+fn pause() -> Color {
+    if crate::config::appearance::dark() {
+        Color::rgb(222, 185, 143)
+    } else {
+        Color::rgb(111, 69, 26)
+    }
+}
 
 impl WatchStatus {
     pub(crate) fn ui_state(&self) -> Option<MsgKey> {
@@ -177,6 +207,7 @@ fn mode_label(mode: ExecutionMode) -> MsgKey {
         ExecutionMode::DryRun => MsgKey::ModeDryRun,
         ExecutionMode::StepConfirm => MsgKey::ModeStepConfirm,
         ExecutionMode::Standard => MsgKey::ModeStandard,
+        ExecutionMode::Automatic => MsgKey::ModeAuto,
     }
 }
 
@@ -237,12 +268,12 @@ impl Sheet<'_> {
         let height = status.height.max(jobs.height);
         let center = 14. + height / 2.;
         self.icon(Symbol::Status(panel.state()), 16., center);
-        self.text(status, 38., 14., INK);
+        self.text(status, 38., 14., ink());
         if panel.permission_pending {
             self.icon(Symbol::Pending, x - 18., center);
         }
         let top = center - jobs.height / 2.;
-        self.text(jobs, x, top, SECONDARY);
+        self.text(jobs, x, top, secondary());
         self.y = 18. + height;
         let mut room = right - 38.;
         if let Some(key) = panel.watch.ui_state() {
@@ -255,11 +286,11 @@ impl Sheet<'_> {
                 watch = self.label(state, Type::Route, max);
             }
             room -= watch.width + 12.;
-            self.text(watch, 38. + room + 12., self.y, SECONDARY);
+            self.text(watch, 38. + room + 12., self.y, secondary());
         }
         let route = self.label(panel.route(), Type::Route, room);
         let bottom = self.y + route.height;
-        self.text(route, 38., self.y, SECONDARY);
+        self.text(route, 38., self.y, secondary());
         self.y = bottom + 8.;
     }
 
@@ -295,7 +326,7 @@ impl Sheet<'_> {
             let x = left + (width - label.width - 20.) / 2.;
             self.icon(icon, x, self.y + height / 2.);
             let top = self.y + (height - label.height) / 2.;
-            self.text(label, x + 20., top, if stop { ACTION_INK } else { INK });
+            self.text(label, x + 20., top, if stop { action_ink() } else { ink() });
             left += width + 8.;
         }
         self.y += height;
@@ -350,7 +381,7 @@ impl Sheet<'_> {
         } else {
             self.y + 6.
         };
-        let ink = if target.is_some() { INK } else { SECONDARY };
+        let ink = if target.is_some() { ink() } else { secondary() };
         if let Some(target) = target {
             self.add(
                 [16., self.y, self.right - 16., h],
@@ -378,7 +409,7 @@ impl Sheet<'_> {
         }
         self.text(title_label, x, top, ink);
         if let Some(detail) = detail {
-            self.text(detail, x, top + height + 2., SECONDARY);
+            self.text(detail, x, top + height + 2., secondary());
         }
         self.y += h;
     }
@@ -405,7 +436,7 @@ impl Sheet<'_> {
                 Content::Target(PanelTarget::Action(action), false),
             );
             let top = self.y + (h - label.height) / 2.;
-            self.text(label, x + 8., top, INK);
+            self.text(label, x + 8., top, ink());
         }
         self.y += h;
     }
@@ -513,6 +544,7 @@ impl Sheet<'_> {
                     (ExecutionMode::DryRun, MsgKey::ModeDryRunDesc),
                     (ExecutionMode::StepConfirm, MsgKey::ModeStepDesc),
                     (ExecutionMode::Standard, MsgKey::ModeStdDesc),
+                    (ExecutionMode::Automatic, MsgKey::ModeAutoDesc),
                 ] {
                     self.row(
                         l.text(mode_label(mode)),
@@ -674,9 +706,9 @@ impl Popover {
                 sheet.choices(model, picker, self.skin_notice);
             } else {
                 for (key, ink) in [
-                    self.pause_cause.map(|cause| (cause.message_key(), PAUSE)),
+                    self.pause_cause.map(|cause| (cause.message_key(), pause())),
                     self.sharing_annotations
-                        .then_some((MsgKey::ShareAnnotationsActive, SECONDARY)),
+                        .then_some((MsgKey::ShareAnnotationsActive, secondary())),
                 ]
                 .into_iter()
                 .flatten()
@@ -714,7 +746,7 @@ impl Popover {
             hits: Vec::new(),
             scroll: None,
         };
-        face(&mut view.pixels, radius_px, s, 245);
+        crate::overlay::sky::panel_glass(&mut view.pixels, radius_px, s);
         let first = px(top).min(bounds.height);
         let last = bounds.height.saturating_sub(px(16.)).max(first);
         let visible = last - first;
@@ -764,7 +796,7 @@ impl Popover {
                 ..thumb
             };
             if let Some(path) = rounded(visual, 3. * s) {
-                fill(&mut view.pixels, &path, SECONDARY);
+                fill(&mut view.pixels, &path, secondary());
             }
             view.scroll = Some(Scrollbar {
                 track,
@@ -814,10 +846,23 @@ impl Painter<'_> {
                     self.hits.push((hit, target.clone()));
                     if let Some(path) = rounded(b, 9. * s) {
                         if *selected {
-                            fill(pixels, &path, Color::rgb(53, 53, 57));
+                            fill(
+                                pixels,
+                                &path,
+                                Color::rgba(
+                                    221,
+                                    237,
+                                    232,
+                                    if crate::config::appearance::dark() {
+                                        38
+                                    } else {
+                                        155
+                                    },
+                                ),
+                            );
                         }
                         if self.hovered == Some(target) {
-                            fill(pixels, &path, Color::rgba(244, 241, 234, 16));
+                            fill(pixels, &path, Color::rgba(119, 152, 145, 52));
                         }
                     }
                 }
@@ -827,7 +872,15 @@ impl Painter<'_> {
                 Content::Icon(icon) => icon.draw(pixels, b, s),
                 Content::Divider => {
                     if let Some(path) = rounded(Rect { height: 1, ..b }, 0.) {
-                        fill(pixels, &path, Color::rgba(244, 241, 234, 36));
+                        fill(
+                            pixels,
+                            &path,
+                            if crate::config::appearance::dark() {
+                                Color::rgba(246, 250, 248, 36)
+                            } else {
+                                Color::rgba(26, 25, 34, 40)
+                            },
+                        );
                     }
                 }
             }
@@ -853,20 +906,20 @@ impl Symbol {
         match self {
             Self::Status(SessionState::Paused) | Self::Pause => {
                 for x in [5., 11.] {
-                    line(dst, &[(x, 3.), (x, 13.)], PAUSE, 2.8);
+                    line(dst, &[(x, 3.), (x, 13.)], pause(), 2.8);
                 }
             }
             Self::Status(SessionState::Listening) => {
                 for (x, h) in [(3., 2.), (8., 5.), (13., 2.)] {
-                    line(dst, &[(x, 8. - h), (x, 8. + h)], INK, 2.);
+                    line(dst, &[(x, 8. - h), (x, 8. + h)], ink(), 2.);
                 }
             }
             Self::Status(SessionState::Running) => {
-                fill(dst, &circle(6.), VERMILION);
-                line(dst, &[(8., 6.), (8., 10.)], INK, 2.);
+                fill(dst, &circle(6.), vermilion());
+                line(dst, &[(8., 6.), (8., 10.)], ink(), 2.);
             }
-            Self::Status(_) => stroke(dst, &circle(5.), INK, 1.6 * s),
-            Self::Pending => fill(dst, &circle(3.), VERMILION),
+            Self::Status(_) => stroke(dst, &circle(5.), ink(), 1.6 * s),
+            Self::Pending => fill(dst, &circle(3.), vermilion()),
             Self::Stop => {
                 let inset = (3. * s).round() as i32;
                 let side = (10. * s).round() as u32;
@@ -879,25 +932,25 @@ impl Symbol {
                     },
                     2. * s,
                 ) {
-                    fill(dst, &path, VERMILION);
+                    fill(dst, &path, vermilion());
                 }
             }
-            Self::Resume => line(dst, &[(4., 2.), (13., 8.), (4., 14.), (4., 2.)], INK, 1.8),
-            Self::Forward => line(dst, &[(6., 4.), (10., 8.), (6., 12.)], SECONDARY, 1.6),
-            Self::Back => line(dst, &[(10., 4.), (6., 8.), (10., 12.)], SECONDARY, 1.6),
-            Self::Check => line(dst, &[(2., 8.), (6., 12.), (14., 4.)], INK, 2.),
+            Self::Resume => line(dst, &[(4., 2.), (13., 8.), (4., 14.), (4., 2.)], ink(), 1.8),
+            Self::Forward => line(dst, &[(6., 4.), (10., 8.), (6., 12.)], secondary(), 1.6),
+            Self::Back => line(dst, &[(10., 4.), (6., 8.), (10., 12.)], secondary(), 1.6),
+            Self::Check => line(dst, &[(2., 8.), (6., 12.), (14., 4.)], ink(), 2.),
             Self::Mic(muted) => {
-                line(dst, &[(8., 3.), (8., 7.)], INK, 4.);
+                line(dst, &[(8., 3.), (8., 7.)], ink(), 4.);
                 line(
                     dst,
                     &[(3., 7.), (4., 10.), (8., 12.), (12., 10.), (13., 7.)],
-                    INK,
+                    ink(),
                     1.6,
                 );
-                line(dst, &[(8., 12.), (8., 15.)], INK, 1.6);
+                line(dst, &[(8., 12.), (8., 15.)], ink(), 1.6);
                 if muted {
-                    line(dst, &[(2., 2.), (14., 14.)], Color::rgb(20, 21, 24), 4.);
-                    line(dst, &[(2., 2.), (14., 14.)], INK, 1.6);
+                    line(dst, &[(2., 2.), (14., 14.)], Color::rgb(252, 248, 250), 4.);
+                    line(dst, &[(2., 2.), (14., 14.)], ink(), 1.6);
                 }
             }
         }

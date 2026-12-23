@@ -4,7 +4,7 @@
 //! Layout and paint only. Input, animation clocks and presentation stay with the
 //! shared HUD worker, so Sky inherits its Stop, review and capture guarantees.
 
-mod rust_glass;
+pub mod rust_glass;
 
 use std::sync::{Arc, OnceLock};
 
@@ -23,7 +23,14 @@ use render::{
 
 const WHITE: Color = Color::rgb(255, 255, 255);
 const NIGHT: Color = Color::rgb(16, 24, 40);
-const STOP: Color = Color::rgb(24, 26, 32);
+use crate::config::appearance::dark;
+pub(super) fn ink() -> Color {
+    if dark() {
+        Color::rgb(235, 239, 236)
+    } else {
+        Color::rgb(28, 35, 34)
+    }
+}
 const RED: Color = Color::rgb(255, 86, 74);
 
 const BAR_WIDTH: u32 = 360;
@@ -72,6 +79,7 @@ pub(in crate::overlay) struct Sky {
     pub capsule: Rect,
     pub blob: Option<Rect>,
     pub mic: Option<Rect>,
+    pub sessions: Option<Rect>,
     /// Bubbles above the bar, from top to bottom.
     pub chat: Vec<Bubble>,
     /// Seconds on the HUD clock. Offscreen previews default to the settled face.
@@ -83,9 +91,12 @@ pub(in crate::overlay) struct Sky {
 #[derive(Clone, Copy, Debug, Default)]
 struct Motion {
     opening: Spring,
+    dock: Spring,
     center: Spring,
     intensity: Spring,
     hover: Option<f32>,
+    press: Spring,
+    contact: f32,
     moving: bool,
 }
 
@@ -99,6 +110,13 @@ impl Sky {
             self.clock = old.clock;
         } else {
             self.motion.opening.set(0.);
+            // A compact restore can become an active editor in the same frame.
+            // Carry the settling lens through that second presentation.
+            if self.mic.is_some()
+                && let Some(previous) = old
+            {
+                self.motion.dock = previous.motion.dock;
+            }
         }
         self.advance(now);
         let elapsed = old.map_or(0., |sky| (now - sky.clock).max(0.));
@@ -141,11 +159,29 @@ impl Sky {
         true
     }
 
+    pub(in crate::overlay) fn press(&mut self, x: i32, now: f32) {
+        self.motion.contact = x as f32;
+        self.motion.press.set(1.);
+        self.motion.moving = true;
+        self.clock = now;
+    }
+
+    pub(in crate::overlay) fn dock(&mut self, now: f32) {
+        if self.mic.is_some() {
+            self.motion.dock.set(1.);
+            self.motion.opening.set(0.);
+            self.motion.moving = true;
+            self.clock = now;
+        }
+    }
+
     pub(in crate::overlay) fn advance(&mut self, now: f32) {
         let dt = (now - self.clock).max(0.);
         self.clock = now;
         let m = &mut self.motion;
         m.moving = m.opening.step(1., Tuning::SMOOTH, dt);
+        m.moving |= m.dock.step(0., Tuning::new(0.41, 0.48), dt);
+        m.moving |= m.press.step(0., Tuning::new(0.39, 0.39), dt);
         let active = m.hover.is_some();
         if let Some(x) = m.hover {
             m.moving |= m.center.step_within(x, Tuning::PRESS, dt, 0.0005);
@@ -166,6 +202,7 @@ impl Sky {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::overlay) enum SkyHit {
     Mic,
+    Sessions,
     Body,
 }
 
@@ -242,6 +279,7 @@ impl PillLayout {
                 capsule: rect(0, top, w, h),
                 blob: Some(rect((w - px(BLOB)) / 2, 0, px(BLOB), px(BLOB))),
                 mic: None,
+                sessions: None,
                 chat: vec![],
                 clock: 0.,
                 motion: Motion::default(),
@@ -252,7 +290,11 @@ impl PillLayout {
         let h = px(BAR_HEIGHT);
         let button = px(36);
         let edge = px(8);
-        let mut w = px(BAR_WIDTH);
+        let mut w = px(if *state == PillState::Editing {
+            640
+        } else {
+            BAR_WIDTH
+        });
         if *state == PillState::Paused {
             // A pause explanation is longer than the resting label.
             let key = caption(state, None, self.notice);
@@ -263,6 +305,7 @@ impl PillLayout {
         let trailing = round(w - edge, 0, h, button);
         let mut text_end = trailing.x as u32 - px(10);
         let mut mic = None;
+        let mut sessions = None;
         match state {
             PillState::Listening => {
                 self.stop = Some(trailing);
@@ -274,7 +317,14 @@ impl PillLayout {
                 text_end = resume.x as u32 - px(10);
                 self.resume = Some(resume);
             }
-            _ => mic = Some(trailing),
+            _ => {
+                mic = Some(trailing);
+                if matches!(state, PillState::Ready | PillState::Editing) && w >= px(170) {
+                    let chats = round(trailing.x as u32 - px(4), 0, h, button);
+                    text_end = chats.x as u32 - px(10);
+                    sessions = Some(chats);
+                }
+            }
         }
         self.bounds = rect(0, 0, w, h);
         self.status = rect(px(22), 0, text_end.saturating_sub(px(22)), h);
@@ -285,11 +335,44 @@ impl PillLayout {
             capsule: rect(0, 0, w, h),
             blob: None,
             mic,
+            sessions,
             chat: vec![],
             clock: 0.,
             motion: Motion::default(),
             image: Arc::default(),
         });
+    }
+
+    /// Grow upwards in whole rows. Stop and the shortcut to Sessions stay on
+    /// the bottom edge, even when the caret moves through pages of text.
+    pub(in crate::overlay) fn fit_draft(&mut self, renderer: &mut Renderer, text: &str) {
+        let (Some(sky), Some(field)) = (&mut self.sky, &mut self.editor) else {
+            return;
+        };
+        let s = self.scale;
+        let px = |n: u32| (s * n as f32).round() as u32;
+        let line = line_height(s * LABEL);
+        let max_rows = ((self.host.height / 2).saturating_sub(px(28)) / line).clamp(1, 10);
+        let rows = renderer
+            .draft
+            .measure(&mut renderer.fonts, text, field.width, s * LABEL)
+            .min(max_rows as usize) as u32;
+        let height = px(BAR_HEIGHT).max(rows * line + px(28));
+        field.height = rows * line;
+        field.y = ((height - field.height) / 2) as i32;
+        if height == sky.capsule.height {
+            return;
+        }
+        for button in [&mut self.stop, &mut sky.mic, &mut sky.sessions]
+            .into_iter()
+            .flatten()
+        {
+            button.y = height.saturating_sub(px(8) + button.height) as i32;
+        }
+        sky.capsule.height = height;
+        self.bounds.height = height;
+        self.status.height = height;
+        sky.image = Arc::default();
     }
 
     /// An edit that interrupts work keeps Stop where the microphone would be.
@@ -322,7 +405,7 @@ impl PillLayout {
         for (text, tone) in [
             (&chat.problem, Glass::Alert),
             (&chat.progress, Glass::Progress),
-            (&chat.said, Glass::Dark),
+            (&chat.said, Glass::Frost),
             (&chat.asked, Glass::Voice),
         ] {
             let Some(text) = text else {
@@ -384,6 +467,7 @@ impl PillLayout {
             Some(&mut sky.capsule),
             sky.blob.as_mut(),
             sky.mic.as_mut(),
+            sky.sessions.as_mut(),
         ]
         .into_iter()
         .flatten()
@@ -416,7 +500,7 @@ impl PillLayout {
                     y: self.bounds.y.saturating_add(sky.capsule.y),
                     ..sky.capsule
                 },
-                sky.capsule.height / 2,
+                (sky.capsule.height / 2).min((26. * self.scale).round() as u32),
             ),
             None => (self.bounds, self.radius()),
         }
@@ -440,7 +524,14 @@ impl PillLayout {
             }
             .contains(x, y)
         });
-        Some(chat || inside(sky.capsule) || sky.blob.is_some_and(inside))
+        Some(
+            chat || InputShape {
+                rect: sky.capsule,
+                radius_px: self.silhouette().1,
+            }
+            .contains(x, y)
+                || sky.blob.is_some_and(inside),
+        )
     }
 
     pub(in crate::overlay) fn sky_hit(&self, (x, y): (i32, i32)) -> Option<SkyHit> {
@@ -450,6 +541,8 @@ impl PillLayout {
         }
         Some(if sky.mic.is_some_and(|r| r.contains(x, y)) {
             SkyHit::Mic
+        } else if sky.sessions.is_some_and(|r| r.contains(x, y)) {
+            SkyHit::Sessions
         } else {
             SkyHit::Body
         })
@@ -486,14 +579,14 @@ fn linear<'a>(from: (f32, f32), to: (f32, f32), stops: Vec<GradientStop>) -> Opt
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Glass {
-    /// Waiting: neutral slate glass.
+    /// Waiting, with a soft pearlescent rim.
     Rest,
     /// The microphone is live.
     Voice,
     /// A temporary local status while waiting on a model.
     Progress,
     /// The caption under the blob, and what the assistant says.
-    Dark,
+    Frost,
     /// Why a job stopped.
     Alert,
 }
@@ -502,12 +595,22 @@ enum Glass {
 /// analytically by widening the Gaussian and conserving its area. No screen
 /// capture, including when the bar is visible above sensitive windows.
 fn pane(pixels: &mut Pixmap, r: f32, s: f32, tone: Glass, material: Material) {
-    let (left, right, alpha) = match tone {
-        Glass::Rest => ([36., 70., 93.], [56., 68., 99.], 223),
-        Glass::Voice => ([16., 87., 207.], [105., 51., 205.], 238),
-        Glass::Progress => ([24., 66., 93.], [31., 51., 84.], 234),
-        Glass::Dark => ([21., 33., 54.], [29., 31., 51.], 237),
-        Glass::Alert => ([119., 26., 48.], [94., 30., 49.], 243),
+    let (left, right, alpha) = if dark() {
+        match tone {
+            Glass::Rest => ([47., 55., 54.], [27., 31., 33.], 236),
+            Glass::Voice => ([50., 68., 64.], [32., 46., 45.], 238),
+            Glass::Progress => ([40., 59., 52.], [31., 43., 42.], 240),
+            Glass::Frost => ([46., 48., 48.], [31., 35., 36.], 242),
+            Glass::Alert => ([74., 52., 49.], [50., 36., 37.], 244),
+        }
+    } else {
+        match tone {
+            Glass::Rest => ([223., 228., 223.], [204., 218., 217.], 224),
+            Glass::Voice => ([193., 214., 207.], [204., 221., 220.], 232),
+            Glass::Progress => ([210., 224., 212.], [212., 220., 218.], 234),
+            Glass::Frost => ([235., 231., 224.], [218., 224., 220.], 236),
+            Glass::Alert => ([241., 226., 212.], [234., 216., 215.], 243),
+        }
     };
     let width = pixels.width() as f32 / s;
     let height = pixels.height() as f32 / s;
@@ -521,14 +624,57 @@ fn pane(pixels: &mut Pixmap, r: f32, s: f32, tone: Glass, material: Material) {
         let top = reflect(y + height * 0.43 + 0.025 * x, 5., blur);
         let light = reflect(x + 0.7 * y + 0.36 * width, 0.19 * width, blur);
         let blue = reflect(x - y - 0.41 * width, 0.12 * width, blur);
-        let luma = 1.04 - 0.2 * v + 0.36 * top + 0.15 * light;
+        let luma = 1.03 - 0.07 * v + 0.09 * top + 0.035 * light;
+        let peach = reflect(x + 0.4 * y + 0.09 * width, 0.13 * width, blur);
         let mut rgb = [0.; 3];
         for i in 0..3 {
-            rgb[i] =
-                (left[i] * (1. - t) + right[i] * t) * luma + [13., 10., 29.][i] * blue + 10. * top;
+            rgb[i] = (left[i] * (1. - t) + right[i] * t) * luma
+                + [-5., 4., 6.][i] * blue
+                + [6., 3., -6.][i] * peach
+                + 10. * top;
         }
         rgb
     });
+}
+
+/// The scrollable quick panel repaints on every hover. Keep its large
+/// background inexpensive, with a single gradient and a bright rim.
+pub(super) fn panel_glass(pixels: &mut Pixmap, radius_px: u32, s: f32) {
+    let rect = Rect {
+        x: 0,
+        y: 0,
+        width: pixels.width(),
+        height: pixels.height(),
+    };
+    if let Some(path) = rounded(rect, radius_px as f32) {
+        shade(
+            pixels,
+            &path,
+            linear(
+                (0., 0.),
+                (rect.width as f32, rect.height as f32),
+                if dark() {
+                    vec![
+                        stop_at(0., (58, 66, 64, 242)),
+                        stop_at(0.47, (32, 37, 37, 242)),
+                        stop_at(1., (43, 47, 47, 242)),
+                    ]
+                } else {
+                    vec![
+                        stop_at(0., (235, 232, 225, 242)),
+                        stop_at(0.45, (239, 242, 236, 242)),
+                        stop_at(1., (204, 220, 215, 242)),
+                    ]
+                },
+            ),
+        );
+        stroke(
+            pixels,
+            &path,
+            Color::rgba(255, 255, 255, if dark() { 94 } else { 220 }),
+            2. * s,
+        );
+    }
 }
 
 fn reflection(pixels: &mut Pixmap, sky: &Sky, s: f32) {
@@ -544,7 +690,7 @@ fn reflection(pixels: &mut Pixmap, sky: &Sky, s: f32) {
         return;
     }
     let b = sky.capsule;
-    let radius = b.height as f32 / 2.;
+    let radius = (b.height as f32 / 2.).min(26. * s);
     let Some(path) = rounded(b, radius) else {
         return;
     };
@@ -603,9 +749,9 @@ fn blob(pixels: &mut Pixmap, (cx, cy): (f32, f32), radius: f32, turn: f32) {
             (cx - 0.6 * radius, cy - radius),
             (cx + 0.6 * radius, cy + radius),
             vec![
-                stop_at(0., (232, 244, 255, 255)),
-                stop_at(0.5, (168, 208, 255, 255)),
-                stop_at(1., (104, 160, 250, 255)),
+                stop_at(0., (222, 230, 236, 255)),
+                stop_at(0.5, (157, 186, 206, 255)),
+                stop_at(1., (95, 133, 179, 255)),
             ],
         ),
     );
@@ -696,35 +842,39 @@ fn disc(pixels: &mut Pixmap, b: Rect, sky: &Sky, s: f32) -> ResultOf<()> {
     let (cx, cy) = center(b);
     let at = sky.capsule.x as f32 + sky.capsule.width as f32 * sky.motion.center.value;
     let lift = sky.motion.intensity.value * gauss((cx - at) / (18. * s));
-    let grow = (2. * s * lift).round() as u32;
-    let size = b.width + 2 * grow;
+    let press = sky.motion.press.value * gauss((cx - sky.motion.contact) / (20. * s));
+    let grow = ((3.2 * lift - 4. * press) * s).round() as i32;
+    let size = (b.width as i32 + 2 * grow).max(1) as u32;
     let mut layer = raster(Rect {
         width: size,
         height: size,
         ..b
     })?;
     let mic = sky.mic == Some(b);
+    let night = dark();
     Material::LENS.paint(&mut layer, size as f32 / 2., s, 255, |x, y, _| {
         let backdrop = pixels
             .pixel((cx + x * s) as u32, (cy + y * s) as u32)
             .unwrap_or(tiny_skia::PremultipliedColorU8::TRANSPARENT)
             .demultiply();
         let tint = if mic {
-            [101., 155., 227.]
+            [53., 100., 91.]
+        } else if night {
+            [65., 76., 74.]
         } else {
-            [239., 248., 255.]
+            [223., 230., 225.]
         };
         let amount = if mic {
-            0.4 + 0.3 * lift
+            0.85 + 0.10 * lift
         } else {
-            0.89 + 0.1 * lift
+            0.52 + 0.32 * lift
         };
         let base = [backdrop.red(), backdrop.green(), backdrop.blue()];
         std::array::from_fn(|i| tint[i] * amount + base[i] as f32 * (1. - amount) - y * 0.8)
     });
     pixels.draw_pixmap(
-        b.x - grow as i32,
-        b.y - grow as i32,
+        b.x - grow,
+        b.y - grow,
         layer.as_ref(),
         &PixmapPaint::default(),
         Transform::identity(),
@@ -742,7 +892,7 @@ fn stop_button(pixels: &mut Pixmap, b: Rect) {
         height: side,
     };
     if let Some(path) = rounded(square, side as f32 * 0.28) {
-        fill(pixels, &path, STOP);
+        fill(pixels, &path, ink());
     }
 }
 
@@ -754,8 +904,8 @@ fn play_button(pixels: &mut Pixmap, b: Rect, s: f32) {
     path.line_to(x - 3.5 * s, y + 5.5 * s);
     path.close();
     if let Some(path) = path.finish() {
-        fill(pixels, &path, STOP);
-        stroke(pixels, &path, STOP, 1.5 * s);
+        fill(pixels, &path, ink());
+        stroke(pixels, &path, ink(), 1.5 * s);
     }
 }
 
@@ -765,7 +915,7 @@ fn voice(pixels: &mut Pixmap, right: f32, y: f32, s: f32, clock: f32, speaking: 
         let wave = (clock * 7. - i as f32 * 0.9).sin() * 0.5 + 0.5;
         let lift = if speaking { 6.5 * wave } else { 0.8 * wave } * s;
         let x = right - (3 - i) as f32 * 7.5 * s;
-        line(pixels, (x, y - lift), (x, y + lift), WHITE, 3.6 * s);
+        line(pixels, (x, y - lift), (x, y + lift), ink(), 3.6 * s);
     }
 }
 
@@ -783,7 +933,7 @@ impl Renderer {
         let mut p = raster(layout.bounds)?;
         let tone = match state {
             PillState::Listening => Glass::Voice,
-            PillState::Running => Glass::Dark,
+            PillState::Running => Glass::Frost,
             _ => Glass::Rest,
         };
         let capsule = sky.capsule;
@@ -791,19 +941,28 @@ impl Renderer {
             let mut image = raster(capsule)?;
             pane(
                 &mut image,
-                capsule.height as f32 / 2.,
+                layout.silhouette().1 as f32,
                 s,
                 tone,
                 Material::REGULAR,
             );
             let _ = sky.image.set(image);
         }
+        // Squeeze the glass, never the text, icon positions or input regions.
+        // The spring crosses zero, stretching one axis as the other recoils.
+        let dock = sky.motion.dock.value;
+        let (cx, cy) = center(capsule);
+        let x = (16. * s / capsule.width as f32) * dock.max(0.);
+        let y = (12. * s / capsule.height as f32) * dock;
         p.draw_pixmap(
             capsule.x,
             capsule.y,
             sky.image.get().unwrap().as_ref(),
-            &PixmapPaint::default(),
-            Transform::identity(),
+            &PixmapPaint {
+                quality: tiny_skia::FilterQuality::Bilinear,
+                ..Default::default()
+            },
+            Transform::from_scale(1. - x, 1. - y).post_translate(cx * x, cy * y),
             None,
         );
         reflection(&mut p, sky, s);
@@ -836,7 +995,7 @@ impl Renderer {
                     (&mut self.fonts, &mut self.cache),
                     &mut image,
                     inner,
-                    WHITE,
+                    ink(),
                     &mut buffer,
                 );
                 let _ = bubble.image.set(image);
@@ -875,12 +1034,23 @@ impl Renderer {
                     &mut p,
                     hint,
                     c.text(MsgKey::SkyPlaceholder),
-                    Color::rgba(255, 255, 255, 205),
+                    if dark() {
+                        Color::rgba(220, 227, 223, 210)
+                    } else {
+                        Color::rgba(38, 46, 45, 210)
+                    },
                     (14. * LABEL * s, SEMI, Align::Left),
                     false,
                 );
             }
-            self.editor(&mut p, field, text, "", s * LABEL);
+            self.draft.draw(
+                &mut self.fonts,
+                &mut self.cache,
+                &mut p,
+                field,
+                text,
+                s * LABEL,
+            );
         } else {
             let words = if *state == PillState::Listening && !text.is_empty() {
                 text
@@ -896,7 +1066,7 @@ impl Renderer {
                 &mut p,
                 label,
                 words,
-                WHITE,
+                ink(),
                 (14. * size * s, SEMI, Align::Left),
                 *state == PillState::Listening && !text.is_empty(),
             );
@@ -904,6 +1074,28 @@ impl Renderer {
         if let Some(b) = sky.mic {
             disc(&mut p, b, sky, s)?;
             microphone(&mut p, b, s);
+        }
+        if let Some(b) = sky.sessions {
+            disc(&mut p, b, sky, s)?;
+            let (x, y) = center(b);
+            if let Some(frame) = rounded(
+                Rect {
+                    x: (x - 9. * s).round() as i32,
+                    y: (y - 7.5 * s).round() as i32,
+                    width: (18. * s).round() as u32,
+                    height: (15. * s).round() as u32,
+                },
+                3. * s,
+            ) {
+                stroke(&mut p, &frame, ink(), 1.6 * s);
+            }
+            line(
+                &mut p,
+                (x - 3. * s, y - 7. * s),
+                (x - 3. * s, y + 7. * s),
+                ink(),
+                1.6 * s,
+            );
         }
         if let Some(b) = layout.stop {
             if *state == PillState::Listening {
@@ -942,7 +1134,7 @@ impl Renderer {
             label.y as f32 + label.height as f32 / 2.,
         );
         if let Some(dot) = PathBuilder::from_circle(x, y, 3.5 * s) {
-            fill(p, &dot, if mark.paused { WHITE } else { RED });
+            fill(p, &dot, if mark.paused { ink() } else { RED });
         }
         let time = Rect {
             x: (x + 8. * s) as i32,
@@ -953,7 +1145,7 @@ impl Renderer {
             p,
             time,
             &mark.elapsed,
-            WHITE,
+            ink(),
             (12. * s, Weight::MEDIUM, Align::Left),
             false,
         );
@@ -1041,10 +1233,11 @@ mod tests {
                     let l = layout(state.clone(), locale, scale);
                     let sky = l.sky.as_ref().unwrap();
                     assert!(inside(HOST, l.bounds), "{state:?} {locale:?} {scale}");
-                    let controls: Vec<_> = [Some(l.status), l.stop, l.resume, sky.mic]
-                        .into_iter()
-                        .flatten()
-                        .collect();
+                    let controls: Vec<_> =
+                        [Some(l.status), l.stop, l.resume, sky.mic, sky.sessions]
+                            .into_iter()
+                            .flatten()
+                            .collect();
                     for (i, &a) in controls.iter().enumerate() {
                         assert!(inside(sky.capsule, a), "{state:?} {locale:?} {scale} {a:?}");
                         for &b in &controls[i + 1..] {
@@ -1171,6 +1364,24 @@ mod tests {
     }
 
     #[test]
+    fn docking_into_the_editor_springs_back_without_shifting_the_sidebar_target() {
+        let mut rest = layout(PillState::Ready, Locale::En, 1.);
+        let previous = rest.sky.as_mut().unwrap();
+        previous.dock(1.);
+        let mut editor = layout(PillState::Editing, Locale::En, 1.);
+        let sky = editor.sky.as_mut().unwrap();
+        sky.appear(Some(previous), true, 1.01);
+        let button = sky.sessions.unwrap();
+        assert!(sky.motion.dock.value > 0.9);
+        sky.advance(1.21);
+        assert!(sky.motion.dock.value < 0.);
+        sky.advance(4.);
+        assert_eq!(sky.motion.dock.value, 0.);
+        assert_eq!(sky.sessions, Some(button));
+        assert!(!sky.transitioning());
+    }
+
+    #[test]
     fn glass_motion_repaints_and_settles_without_moving_controls() {
         let mut renderer = Renderer::new();
         let mut l = layout(PillState::Paused, Locale::En, 1.5);
@@ -1224,7 +1435,7 @@ mod tests {
         let dir = std::path::PathBuf::from(std::env::var_os("RUSTYSKY_SKY_PREVIEW").unwrap());
         let mut renderer = Renderer::new();
         // Every state on a light and on a dark desktop.
-        let (column, height) = (900, 1290);
+        let (column, height) = (1350, 1320);
         let mut sheet = Pixmap::new(2 * column, height).unwrap();
         sheet.fill(tiny_skia::Color::from_rgba8(246, 247, 249, 255));
         let mut night = PathBuilder::new();
@@ -1273,6 +1484,17 @@ mod tests {
             x += size as i32 + 16;
         }
         save(&sheet, &dir.join("sheet.png"));
+        let mut edit = layout(PillState::Editing, Locale::En, 1.5);
+        let prompt = format!(
+            "{}\nMake sure the final paragraph and cursor are visible.",
+            "Describe the changes made to the report and put the most recent items first. "
+                .repeat(38)
+        );
+        edit.fit_draft(&mut renderer, &prompt);
+        let image = renderer
+            .pill(&PillState::Editing, &edit, &prompt, None)
+            .unwrap();
+        save(&image, &dir.join("composer.png"));
         let mut chat = conversation(
             &mut renderer,
             "It’s in Documents, under Quarterly report.pdf.",

@@ -101,6 +101,79 @@ fn emit(input: UiInput) {
     PENDING.with_borrow_mut(|s| s.inputs.push(input));
 }
 
+fn pressed(key: u16) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+    unsafe { GetKeyState(i32::from(key)) < 0 }
+}
+
+/// Read only for a focused, explicit paste. The handle and its memory remain
+/// owned by Windows, and no references to them escape the clipboard lock.
+fn paste(hwnd: HWND) -> Option<String> {
+    use windows_sys::Win32::System::{
+        DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard},
+        Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+    };
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return None;
+        }
+        let result = (|| {
+            let handle = GetClipboardData(CF_UNICODETEXT);
+            if handle.is_null() {
+                return None;
+            }
+            let len = GlobalSize(handle) / 2;
+            if len == 0 || len > 4 * 1024 * 1024 {
+                return None;
+            }
+            let ptr = GlobalLock(handle).cast::<u16>();
+            if ptr.is_null() {
+                return None;
+            }
+            let units = std::slice::from_raw_parts(ptr, len);
+            let end = units.iter().position(|&c| c == 0).unwrap_or(len);
+            let text = String::from_utf16_lossy(&units[..end]);
+            GlobalUnlock(handle);
+            Some(text)
+        })();
+        CloseClipboard();
+        result
+    }
+}
+
+fn editor_key(hwnd: HWND, key: u16) {
+    use cosmic_text::Motion::*;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    let shift = pressed(VK_SHIFT);
+    let ctrl = pressed(VK_CONTROL) && !pressed(VK_MENU);
+    let motion = match key {
+        VK_A if ctrl => return emit(UiInput::SelectAll),
+        VK_E if ctrl => return emit(UiInput::OpenSessions),
+        VK_V | VK_INSERT if (key == VK_V && ctrl) || (key == VK_INSERT && shift) => {
+            if let Some(text) = paste(hwnd) {
+                emit(UiInput::Text(text));
+            }
+            return;
+        }
+        VK_DELETE => return emit(UiInput::Delete),
+        VK_LEFT if ctrl => LeftWord,
+        VK_RIGHT if ctrl => RightWord,
+        VK_HOME if ctrl => BufferStart,
+        VK_END if ctrl => BufferEnd,
+        VK_LEFT => Left,
+        VK_RIGHT => Right,
+        VK_HOME => Home,
+        VK_END => End,
+        VK_UP => Up,
+        VK_DOWN => Down,
+        VK_PRIOR => PageUp,
+        VK_NEXT => PageDown,
+        _ => return,
+    };
+    emit(UiInput::MoveCaret(motion, shift));
+}
+
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let (pill, panel) = PENDING.with_borrow(|s| (s.pill == hwnd, s.panel == hwnd));
     let accepts = |x, y| {
@@ -154,6 +227,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 && take_overlay_wheel(hwnd, x, y, delta)
             {
                 emit(UiInput::CardScroll(rows));
+            } else if unsafe { GetFocus() } == hwnd {
+                emit(UiInput::DraftScroll(rows * 3));
             }
         }
         WM_MOUSEMOVE if (pill || panel) && !is_own_input() => {
@@ -208,8 +283,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             emit(UiInput::CancelDrag);
         }
         WM_RBUTTONUP if pill && !is_own_input() => emit(UiInput::TogglePanel),
+        WM_KEYDOWN if pill && !is_own_input() && unsafe { GetFocus() } == hwnd => {
+            editor_key(hwnd, wp as u16);
+        }
         WM_CHAR if pill && !is_own_input() && unsafe { GetFocus() } == hwnd => {
-            PENDING.with_borrow_mut(|state| state.character(wp as u16));
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
+            if wp == 13 && pressed(VK_SHIFT) {
+                emit(UiInput::Text("\n".into()));
+            } else if wp == 10 {
+                emit(UiInput::Enter);
+            } else {
+                PENDING.with_borrow_mut(|state| state.character(wp as u16));
+            }
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
             PENDING.with_borrow_mut(|state| state.inputs.push(UiInput::Redraw));

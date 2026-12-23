@@ -239,6 +239,48 @@ fn narrow_pill_preserves_status_and_review_controls() {
 }
 
 #[test]
+fn expanded_sky_draft_wraps_and_commits_only_one_complete_prompt() {
+    let mut hud = Hud::new(TestSurfaces::default(), Events::default());
+    hud.options.style = HudStyle::Sky;
+    let mut events = hud.events.stream();
+    hud.present(scene(PillState::Editing), true).unwrap();
+    let initial = hud.layout.as_ref().unwrap().bounds;
+    let body = format!(
+        "{}end",
+        "A very long paragraph with 中文 and emoji 💡.\r\n".repeat(45)
+    );
+    hud.windows.inputs = vec![UiInput::Text(body.clone())];
+    hud.poll().unwrap();
+    let layout = hud.layout.as_ref().unwrap();
+    assert!(layout.bounds.height > initial.height);
+    assert!(layout.bounds.height <= SCREEN.height / 2);
+    assert!(layout.bounds.width <= SCREEN.width);
+    let field = layout.editor.unwrap();
+    let sky = layout.sky.as_ref().unwrap();
+    assert!(layout::intersection(field, sky.sessions.unwrap()).is_none());
+    let sessions = center(sky.sessions.unwrap());
+    assert_eq!(layout.sky_hit(sessions), Some(sky::SkyHit::Sessions));
+    hud.windows.inputs = vec![
+        UiInput::DraftScroll(-4),
+        UiInput::MoveCaret(cosmic_text::Motion::BufferStart, false),
+        UiInput::Text("Start:\n".into()),
+    ];
+    hud.poll().unwrap();
+    hud.windows.inputs = vec![
+        UiInput::MoveCaret(cosmic_text::Motion::BufferEnd, false),
+        UiInput::Text("\nDone".into()),
+        UiInput::Enter,
+        UiInput::Enter,
+    ];
+    hud.poll().unwrap();
+    assert_eq!(
+        events.next().now_or_never().unwrap().unwrap().unwrap(),
+        OverlayEvent::SubmitCommand(format!("Start:\n{}\nDone", body.replace("\r\n", "\n")))
+    );
+    assert!(events.next().now_or_never().is_none());
+}
+
+#[test]
 fn focus_requires_ack_and_unfocused_keystrokes_are_ignored() {
     let mut hud = Hud::new(TestSurfaces::default(), Events::default());
     let mut events = hud.events.stream();
@@ -285,6 +327,97 @@ fn leaving_the_editor_notifies_control_without_submitting_a_draft() {
         );
         assert!(events.next().now_or_never().is_none());
     }
+}
+
+#[test]
+fn blur_and_shortcut_park_the_bar_draft_until_it_is_submitted_once() {
+    let mut hud = live_hud();
+    hud.options.style = HudStyle::Sky;
+    let mut events = hud.events.stream();
+    show(&mut hud, PillState::Editing);
+    let draft = "First line\nPreserve 中文 and 💡.";
+    hud.windows.inputs = vec![
+        UiInput::Text(draft.into()),
+        UiInput::FocusLost,
+        UiInput::Enter,
+    ];
+    hud.poll().unwrap();
+    for dismiss in [true, false] {
+        assert_eq!(
+            events.next().now_or_never().unwrap().unwrap().unwrap(),
+            OverlayEvent::CancelEdit
+        );
+        show(&mut hud, PillState::Ready);
+        assert!(hud.command.is_empty());
+        show(&mut hud, PillState::Editing);
+        assert_eq!(hud.command, draft);
+        hud.windows.inputs = vec![if dismiss {
+            UiInput::Summon
+        } else {
+            UiInput::Enter
+        }];
+        hud.poll().unwrap();
+    }
+    assert_eq!(
+        events.next().now_or_never().unwrap().unwrap().unwrap(),
+        OverlayEvent::SubmitCommand(draft.into())
+    );
+    show(&mut hud, PillState::Ready);
+    show(&mut hud, PillState::Editing);
+    assert!(hud.command.is_empty());
+    assert!(events.next().now_or_never().is_none());
+}
+
+#[test]
+fn sessions_owns_the_draft_and_suppresses_only_the_resting_bar() {
+    let mut hud = live_hud();
+    hud.options.style = HudStyle::Sky;
+    let mut actions = hud.shared.actions.stream();
+    show(&mut hud, PillState::Editing);
+    hud.windows.inputs = vec![UiInput::Text("keep this".into()), UiInput::OpenSessions];
+    hud.poll().unwrap();
+    assert_eq!(
+        actions.next().now_or_never().unwrap().unwrap(),
+        PanelAction::OpenSessions(Default::default())
+    );
+    assert_eq!(hud.sessions_window(true, None).unwrap().0, "keep this");
+    assert!(!hud.windows.visible && !hud.windows.editing);
+    assert!(hud.sessions_window(true, None).unwrap().0.is_empty());
+    show(&mut hud, PillState::Ready);
+    hud.request(Command::Style(HudStyle::Sky)).unwrap();
+    hud.request(Command::Hide).unwrap();
+    hud.request(Command::Restore).unwrap();
+    assert!(!hud.windows.visible);
+    hud.windows.inputs = vec![UiInput::Summon];
+    hud.poll().unwrap();
+    assert_eq!(
+        actions.next().now_or_never().unwrap().unwrap(),
+        PanelAction::OpenSessions(Default::default())
+    );
+    for state in [PillState::Running, review_state(), PillState::Listening] {
+        show(&mut hud, state);
+        assert!(hud.windows.visible);
+        show(&mut hud, PillState::Ready);
+        assert!(!hud.windows.visible);
+    }
+    hud.request(Command::Hide).unwrap();
+    hud.sessions_window(
+        false,
+        Some(panel::SessionDraft("edited in Sessions".into())),
+    )
+    .unwrap();
+    assert!(!hud.windows.visible);
+    hud.request(Command::Restore).unwrap();
+    assert!(hud.windows.visible && !hud.windows.editing);
+    show(&mut hud, PillState::Editing);
+    assert!(hud.windows.editing);
+    assert_eq!(hud.command, "edited in Sessions");
+    // A tray open must take ownership without first clicking on the HUD.
+    assert_eq!(
+        hud.sessions_window(true, None).unwrap().0,
+        "edited in Sessions"
+    );
+    assert!(!hud.windows.visible && !hud.windows.editing);
 }
 
 #[test]

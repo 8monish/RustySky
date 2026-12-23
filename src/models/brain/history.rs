@@ -30,7 +30,7 @@ pub(in crate::models) fn tool_allowed(
     still: bool,
 ) -> bool {
     if name == "save_screenshot" {
-        return still && matches!(mode, ExecutionMode::Standard | ExecutionMode::StepConfirm);
+        return still && mode <= ExecutionMode::StepConfirm;
     }
     (mode != ExecutionMode::Guide || guide_tool(name)) && (blocks || name != "action_block")
 }

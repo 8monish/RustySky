@@ -81,6 +81,11 @@ pub(super) enum UiInput {
     CardScroll(i32),
     TogglePanel,
     Text(String),
+    MoveCaret(cosmic_text::Motion, bool),
+    SelectAll,
+    Delete,
+    DraftScroll(i32),
+    OpenSessions,
     Preedit(ImeEdit),
     CommitText(ImeEdit),
     CancelComposition,
@@ -133,6 +138,11 @@ enum Command {
     SkinReady,
     TogglePanel,
     Locale(Locale),
+    Sessions {
+        full: bool,
+        draft: Option<panel::SessionDraft>,
+        reply: oneshot::Sender<panel::SessionDraft>,
+    },
     Skin(SkinId),
     Anchor(HudAnchor),
     Style(HudStyle),
@@ -394,6 +404,19 @@ impl Drop for NativeOverlay {
 }
 
 impl Overlay for NativeOverlay {
+    fn sessions_window(
+        &self,
+        full: bool,
+        draft: Option<panel::SessionDraft>,
+    ) -> BoxFuture<'_, ResultOf<panel::SessionDraft>> {
+        Box::pin(async move {
+            let (reply, draft_rx) = oneshot::channel();
+            self.request(Command::Sessions { full, draft, reply })
+                .await?;
+            draft_rx.await.map_err(|_| closed())
+        })
+    }
+
     fn set_locale(&self, v: Locale) {
         self.notify(Command::Locale(v))
     }
@@ -549,6 +572,8 @@ struct Hud<S> {
     focused_editing: bool,
     // Local draft only. The accepted command lives in context.
     command: String,
+    parked_draft: String,
+    sessions_full: bool,
     marked: Option<ImeEdit>,
     shared: Shared,
     context: HudContext,
@@ -624,6 +649,8 @@ impl<S: Surfaces> Hud<S> {
             desired_editing: false,
             focused_editing: false,
             command: String::new(),
+            parked_draft: String::new(),
+            sessions_full: false,
             marked: None,
             countdown: None,
             expired_presentation: None,
@@ -739,6 +766,15 @@ impl<S: Surfaces> Hud<S> {
 
     fn request(&mut self, command: Command) -> ResultOf<()> {
         match command {
+            Command::Sessions { full, draft, reply } => {
+                let outgoing = self.sessions_window(full, draft)?;
+                if let Err(undelivered) = reply.send(outgoing)
+                    && full
+                {
+                    self.sessions_window(false, Some(undelivered))?;
+                }
+                Ok(())
+            }
             Command::Wake => Ok(()),
             Command::SkinReady => {
                 if self.chrome.loaded() {
@@ -950,6 +986,9 @@ impl<S: Surfaces> Hud<S> {
     }
 
     fn redraw_replay(&mut self) -> ResultOf<()> {
+        if self.sessions_full {
+            return self.relayout();
+        }
         if self.hidden > 0 {
             self.deferred = true;
             return Ok(());
@@ -1090,7 +1129,7 @@ impl<S: Surfaces> Hud<S> {
 
     fn restore(&mut self) -> ResultOf<()> {
         self.hidden = self.hidden.saturating_sub(1);
-        if self.hidden != 0 || self.scene.is_none() {
+        if self.hidden != 0 || self.scene.is_none() || self.covered_by_sessions() {
             return Ok(());
         }
         // Expire transient marks against the current clock while still
@@ -1233,6 +1272,10 @@ impl<S: Surfaces> Hud<S> {
 
     fn present(&mut self, scene: Scene, authoritative: bool) -> ResultOf<()> {
         let workspace = self.windows.workspace()?;
+        if authoritative && scene.pill == PillState::Editing && !self.desired_editing {
+            self.command = std::mem::take(&mut self.parked_draft);
+            self.renderer.draft = Default::default();
+        }
         self.follow_up = scene.pill == PillState::Editing
             && self.scene.as_ref().is_some_and(|old| match old.pill {
                 PillState::Editing => self.follow_up,
@@ -1305,6 +1348,7 @@ impl<S: Surfaces> Hud<S> {
             self.desired_editing = scene.pill == PillState::Editing;
             if !self.desired_editing {
                 self.command.clear();
+                self.renderer.draft = Default::default();
                 self.marked = None;
                 self.windows.editor_draft("", None);
             }
@@ -1331,6 +1375,10 @@ impl<S: Surfaces> Hud<S> {
         // The retained pixels may already differ from the server's copy.
         // Clear this flag only once the entire presentation has succeeded.
         self.deferred = true;
+        if self.covered_by_sessions() {
+            self.set_focus(false)?;
+            return self.set_mapped(false);
+        }
         if self.hidden == 0 {
             self.pending_remap |= !self.mapped;
             self.paint(now, true, upload_canvas)?;
@@ -1352,6 +1400,7 @@ impl<S: Surfaces> Hud<S> {
         if self.desired_editing {
             self.desired_editing = false;
             self.command.clear();
+            self.renderer.draft = Default::default();
             self.marked = None;
             self.windows.editor_draft("", None);
         }
@@ -1470,6 +1519,9 @@ impl<S: Surfaces> Hud<S> {
                 // Measure from the quiet face at the destination dock. Speech can
                 // grow left of Stop only where the new work area has room.
                 layout.speech_width(0.);
+            }
+            if *state == PillState::Editing {
+                layout.fit_draft(&mut self.renderer, &self.command);
             }
             self.chrome.place_pill(layout, &self.options);
             if reflow {
@@ -1608,6 +1660,7 @@ impl<S: Surfaces> Hud<S> {
             let end = self.command.len();
             self.command
                 .replace_range(edit.replacement.unwrap_or(end..end), &edit.text);
+            self.renderer.draft = Default::default();
             self.marked = None;
         } else {
             self.marked = (!edit.text.is_empty()).then_some(edit);
@@ -1617,10 +1670,81 @@ impl<S: Surfaces> Hud<S> {
 
     fn finish_edit(&mut self) -> ResultOf<String> {
         self.marked = None;
+        self.renderer.draft = Default::default();
         self.windows.editor_draft("", None);
         self.desired_editing = false;
         self.set_focus(false)?;
         Ok(std::mem::take(&mut self.command))
+    }
+
+    fn park_edit(&mut self) -> ResultOf<()> {
+        if self.desired_editing {
+            self.parked_draft = self.finish_edit()?;
+            self.emit(OverlayEvent::CancelEdit)?;
+        }
+        Ok(())
+    }
+
+    // The chat window replaces the resting bar. It must never act as a
+    // capture barrier: Stop, live speech, recording and reviews stay visible.
+    fn covered_by_sessions(&self) -> bool {
+        self.sessions_full
+            && self.context.presentation == HudPresentation::None
+            && self.context.notice.is_none()
+            && !self.chrome.model.recording.is_active()
+            && !self.chrome.open
+            && self.replay.is_none()
+            && self.scene.as_ref().is_some_and(|s| {
+                matches!(
+                    s.pill,
+                    PillState::Ready
+                        | PillState::Editing
+                        | PillState::Paused
+                        | PillState::Terminated
+                )
+            })
+    }
+
+    fn sessions_window(
+        &mut self,
+        full: bool,
+        draft: Option<panel::SessionDraft>,
+    ) -> ResultOf<panel::SessionDraft> {
+        if self.sessions_full == full {
+            return Ok(panel::SessionDraft::default());
+        }
+        if full {
+            self.park_edit()?;
+            self.chrome.cancel_drag();
+            self.chrome.close();
+        } else if let Some(draft) = draft {
+            self.parked_draft = draft.0;
+        }
+        if !full && let Some(sky) = self.layout.as_mut().and_then(|l| l.sky.as_mut()) {
+            sky.dock(self.clock.elapsed().as_secs_f32());
+        }
+        self.sessions_full = full;
+        if let Err(error) = self.relayout() {
+            self.sessions_full = !full;
+            return Err(error);
+        }
+        Ok(if full {
+            panel::SessionDraft(std::mem::take(&mut self.parked_draft))
+        } else {
+            panel::SessionDraft::default()
+        })
+    }
+
+    fn expand_chat(&mut self) -> ResultOf<()> {
+        if self.marked.is_some() {
+            return Ok(());
+        }
+        // Keep ownership until the new window actually connects.
+        self.park_edit()?;
+        self.shared
+            .actions
+            .send(PanelAction::OpenSessions(Default::default()));
+        Ok(())
     }
 
     fn emit(&mut self, event: OverlayEvent) -> ResultOf<()> {
@@ -1742,7 +1866,16 @@ impl<S: Surfaces> Hud<S> {
         {
             match hit {
                 sky::SkyHit::Mic => self.shared.actions.send(PanelAction::StartVoice),
-                sky::SkyHit::Body if *state == PillState::Editing => {}
+                sky::SkyHit::Sessions => self.expand_chat()?,
+                sky::SkyHit::Body if *state == PillState::Editing => {
+                    if self.marked.is_none()
+                        && let Some(field) = layout.editor
+                    {
+                        self.renderer
+                            .draft
+                            .click(&self.command, field, point.0, point.1, false);
+                    }
+                }
                 // A press may still become a drag. Its release opens the bar.
                 sky::SkyHit::Body
                     if press.is_some()
@@ -1767,7 +1900,11 @@ impl<S: Surfaces> Hud<S> {
         let retired = self.retire_cues();
         let Some(scene) = &self.scene else {
             if inputs.iter().any(|i| matches!(i, UiInput::Summon)) {
-                self.shared.actions.send(PanelAction::OpenBar);
+                self.shared.actions.send(if self.sessions_full {
+                    PanelAction::OpenSessions(Default::default())
+                } else {
+                    PanelAction::OpenBar
+                });
             }
             return Ok(());
         };
@@ -1821,6 +1958,19 @@ impl<S: Surfaces> Hud<S> {
             };
             if active && self.live && self.context.presentation == HudPresentation::None {
                 let layout = self.layout.as_mut().unwrap();
+                {
+                    let x = match input {
+                        UiInput::PillClick(x, _)
+                        | UiInput::Click(x, ..)
+                        | UiInput::RootClick { local: (x, _), .. } => Some(x),
+                        UiInput::Press(x, y) => Some(layout.local_point((x, y)).0),
+                        _ => None,
+                    };
+                    if let (Some(x), Some(sky)) = (x, &mut layout.sky) {
+                        sky.press(x, now.saturating_duration_since(self.clock).as_secs_f32());
+                        self.next_frame = now;
+                    }
+                }
                 let hover = match input {
                     UiInput::Motion(x, y) => Some(Some(layout.local_point((x, y)))),
                     UiInput::Leave | UiInput::FocusLost => Some(None),
@@ -1845,6 +1995,7 @@ impl<S: Surfaces> Hud<S> {
                     redraw = true;
                 }
                 UiInput::Click(x, y, source, captured_at) => {
+                    repaint |= self.desired_editing;
                     self.click(
                         &state,
                         (x, y),
@@ -1861,6 +2012,7 @@ impl<S: Surfaces> Hud<S> {
                     time,
                     predates,
                 } => {
+                    repaint |= self.desired_editing;
                     self.click(
                         &state,
                         local,
@@ -1870,9 +2022,13 @@ impl<S: Surfaces> Hud<S> {
                         active,
                     )?;
                 }
+                UiInput::Summon if self.sessions_full => {
+                    self.shared
+                        .actions
+                        .send(PanelAction::OpenSessions(Default::default()));
+                }
                 UiInput::Summon if self.desired_editing => {
-                    self.finish_edit()?;
-                    self.emit(OverlayEvent::CancelEdit)?;
+                    self.park_edit()?;
                     repaint = true;
                 }
                 UiInput::Summon => {
@@ -1922,8 +2078,7 @@ impl<S: Surfaces> Hud<S> {
                     self.chrome.cancel_drag();
                     self.chrome.close();
                     if self.desired_editing {
-                        self.finish_edit()?;
-                        self.emit(OverlayEvent::CancelEdit)?;
+                        self.park_edit()?;
                         repaint = true;
                     }
                 }
@@ -1987,13 +2142,46 @@ impl<S: Surfaces> Hud<S> {
                     repaint = true;
                 }
                 UiInput::Enter if committed_candidate || self.marked.is_some() => {}
-                UiInput::Text(_) | UiInput::Backspace if self.marked.is_some() => {}
-                UiInput::Text(s) if self.desired_editing => {
-                    self.command.extend(s.chars().filter(|c| !c.is_control()));
+                UiInput::Text(_)
+                | UiInput::Backspace
+                | UiInput::Delete
+                | UiInput::MoveCaret(..)
+                | UiInput::SelectAll
+                | UiInput::DraftScroll(_)
+                    if self.marked.is_some() => {}
+                UiInput::OpenSessions if self.desired_editing => self.expand_chat()?,
+                UiInput::DraftScroll(rows) if self.desired_editing => {
+                    repaint |= self.renderer.draft.scroll(rows);
+                }
+                UiInput::MoveCaret(motion, extend)
+                    if self.desired_editing
+                        && self.options.style == crate::config::HudStyle::Sky =>
+                {
+                    self.renderer.draft.navigate(
+                        &mut self.renderer.fonts,
+                        &self.command,
+                        motion,
+                        extend,
+                    );
                     repaint = true;
                 }
-                UiInput::Backspace if self.desired_editing => {
-                    self.command.pop();
+                UiInput::SelectAll if self.desired_editing => {
+                    self.renderer.draft.select_all(&self.command);
+                    repaint = true;
+                }
+                UiInput::Text(s) if self.desired_editing => {
+                    self.renderer.draft.insert(&mut self.command, &s);
+                    // Giant pasted documents belong in the resizable editor.
+                    // Transfer the complete draft without submitting it.
+                    if self.command.len() > 32 * 1024 {
+                        self.expand_chat()?;
+                    }
+                    repaint = true;
+                }
+                UiInput::Backspace | UiInput::Delete if self.desired_editing => {
+                    self.renderer
+                        .draft
+                        .delete(&mut self.command, matches!(input, UiInput::Backspace));
                     repaint = true;
                 }
                 UiInput::Enter if self.desired_editing && !self.command.trim().is_empty() => {
@@ -2025,6 +2213,10 @@ impl<S: Surfaces> Hud<S> {
         if redraw {
             return self.present(self.scene.clone().unwrap(), false);
         }
+        if self.covered_by_sessions() {
+            self.deferred = true;
+            return self.set_mapped(false);
+        }
         if self.hidden != 0 {
             self.deferred |= repaint;
             return Ok(());
@@ -2055,6 +2247,9 @@ impl<S: Surfaces> Hud<S> {
     fn redraw_chrome(&mut self) -> ResultOf<()> {
         if self.scene.is_none() {
             return Ok(());
+        }
+        if self.sessions_full {
+            return self.relayout();
         }
         if self.hidden > 0 {
             self.deferred = true;
@@ -2091,7 +2286,7 @@ impl<S: Surfaces> Hud<S> {
                     - Duration::from_secs(left.saturating_sub(Duration::from_nanos(1)).as_secs()),
             );
         }
-        if self.hidden == 0 {
+        if self.hidden == 0 && !self.covered_by_sessions() {
             if self.pending_remap || self.deferred {
                 until(now + FRAME);
             }

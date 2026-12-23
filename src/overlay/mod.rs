@@ -8,6 +8,7 @@ use tokio::time::Instant;
 use crate::desktop::{NormPoint, Rect};
 
 pub mod companion;
+mod composer;
 mod fake;
 pub mod hud_snapshot;
 mod layout;
@@ -33,7 +34,7 @@ pub use native::NativeOverlay;
 pub use native::NativeOverlay as X11Overlay;
 pub use panel::PanelAction;
 pub use render::RenderedScene;
-pub use sky::logo;
+pub use sky::{logo, rust_glass};
 
 /// The HUD for this machine. On Linux it follows the same session decision as
 /// the desktop backend, so the two can never disagree about which display
@@ -604,6 +605,16 @@ pub trait Overlay: Send + Sync {
         self.supports_confirmation()
     }
     fn toggle_quick_panel(&self) {}
+
+    /// Transfer the unsent draft when switching between the resident bar and
+    /// Sessions. This never submits text or gives the desktop input authority.
+    fn sessions_window(
+        &self,
+        _full: bool,
+        _draft: Option<panel::SessionDraft>,
+    ) -> BoxFuture<'_, ResultOf<panel::SessionDraft>> {
+        Box::pin(async { Ok(panel::SessionDraft::default()) })
+    }
 
     fn present_hud(
         &self,

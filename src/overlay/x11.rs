@@ -894,6 +894,9 @@ impl Windows {
                     }
                     let sym = keyboard::editor_symbol(&self.conn, e.detail, e.state, self.xkb)?;
                     match sym {
+                        keyboard::RETURN | 0xff8d if e.state.contains(KeyButMask::SHIFT) => {
+                            inputs.push(UiInput::Text("\n".into()))
+                        }
                         keyboard::RETURN | 0xff8d => inputs.push(UiInput::Enter),
                         keyboard::BACKSPACE => inputs.push(UiInput::Backspace),
                         keyboard::ESCAPE => inputs.push(UiInput::Escape),

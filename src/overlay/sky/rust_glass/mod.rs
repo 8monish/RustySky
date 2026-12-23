@@ -9,12 +9,12 @@
 //! Its buttons refract the bar itself.
 
 mod animation;
-pub(super) use animation::{Spring, Tuning};
+pub use animation::{Spring, Tuning};
 use tiny_skia::{ColorU8, Pixmap};
 
 /// Parameters used by the single rounded shape path of src/material.rs.
 #[derive(Clone, Copy)]
-pub(super) struct Material {
+pub struct Material {
     refraction: f32,
     depth: f32,
     outer_refraction: f32,
@@ -71,7 +71,7 @@ impl Material {
     };
 
     /// Quarter-circle bevel and opposing outer ring from gpu/glass.wgsl.
-    fn lens(self, depth: f32) -> f32 {
+    pub fn lens(self, depth: f32) -> f32 {
         let bevel = |t: f32| 1. - (1. - (1. - t.clamp(0., 1.)).powi(2)).sqrt();
         self.outer_refraction * bevel(depth / self.outer_depth)
             - self.refraction * bevel(depth / self.depth)

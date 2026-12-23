@@ -385,7 +385,7 @@ pub fn save_model_edit(path: &Path, edit: ModelEdit) -> io::Result<AppConfig> {
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    "Remove this provider from Freefall fallbacks first",
+                    "Remove this provider from model fallbacks first",
                 ));
             }
             if current

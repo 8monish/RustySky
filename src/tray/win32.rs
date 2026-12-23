@@ -35,6 +35,7 @@ pub(crate) fn menu_items(panel: &QuickPanel) -> Vec<MenuItem> {
     let [open, settings, console, quit] = labels(panel);
     let mut items = vec![
         (open, PanelAction::TogglePanel),
+        ("Sessions", PanelAction::OpenSessions(Default::default())),
         (settings, PanelAction::OpenSettings),
         (console, PanelAction::OpenConsole),
         (quit, PanelAction::Quit),

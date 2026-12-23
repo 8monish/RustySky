@@ -53,6 +53,10 @@ pub(super) fn open<C: Codec>(
     ctx: Ctx,
     input: Input<BrainInput>,
 ) -> Output<BrainEvent> {
+    let chats = crate::control::DESKTOP_CHAT
+        .try_with(Clone::clone)
+        .ok()
+        .flatten();
     let mut interrupted = crate::control::INTERRUPTED_REQUEST
         .try_with(Clone::clone)
         .ok()
@@ -91,6 +95,27 @@ pub(super) fn open<C: Codec>(
                     // The screen belongs to the job. A later one brings its own.
                     desk.frame().await;
                     let mut job = Job::new(&client, &ctx, &events, &mut desk, &mut history, task);
+                    if let Some(book) = chats.as_ref()
+                        && let Some(chat) = book.context()
+                    {
+                        // Never forward old action or tool transcripts across a
+                        // session switch. The compact reference is text only.
+                        if !chat.reference.is_empty() {
+                            job.earlier.clear();
+                        }
+                        if let Some(pass) = &chat.assignment {
+                            if pass.review {
+                                job.mode = ExecutionMode::Guide;
+                                job.request = Request::Explain;
+                            } else {
+                                // A "Continue…" wrapper must never turn a
+                                // read-only original request into an action.
+                                job.request = freefall::request(&pass.goal);
+                            }
+                        }
+                        job.chat = chat;
+                        job.book = Some(book.clone());
+                    }
                     // This edit may refer to the interrupted task. Never commit the
                     // cancelled request or its unfinished actions to session history.
                     if let Some(previous) = interrupted.take() {
@@ -185,6 +210,8 @@ struct Reading {
     prose: Vec<String>,
     /// The reply ended early. Its complete lines are still good.
     cut: bool,
+    /// No delta crossed the engine boundary. Safe to try the same plan elsewhere.
+    empty: bool,
 }
 
 /// The native engine consumes parsed commands. Freefall owns its own parser
@@ -198,6 +225,8 @@ enum Sink {
 }
 
 struct Job<'a, C> {
+    chat: crate::config::sessions::Context,
+    book: Option<crate::config::sessions::SessionBook>,
     client: &'a Client<C>,
     ctx: &'a Ctx,
     events: &'a Events<BrainEvent>,
@@ -228,6 +257,8 @@ impl<'a, C: Codec> Job<'a, C> {
     ) -> Self {
         let mode = history.epoch.mode();
         Self {
+            chat: Default::default(),
+            book: None,
             client,
             ctx,
             events,
@@ -248,10 +279,21 @@ impl<'a, C: Codec> Job<'a, C> {
         }
     }
 
+    fn reference(&self) -> String {
+        let mut prefix = self.history.epoch.prefix.clone();
+        if !self.chat.reference.is_empty() {
+            if !prefix.is_empty() {
+                prefix.push('\n');
+            }
+            prefix.push_str(&self.chat.reference);
+        }
+        prefix
+    }
+
     /// Returns everything the user was told.
     async fn run(mut self) -> Result<String, ModelError> {
         let mut system = script::instructions(self.space, self.mode);
-        if self.desk.latest.is_some() {
+        if self.desk.latest.is_some() || self.mode == ExecutionMode::Automatic {
             skills::append(&mut system, self.task, self.request, self.mode);
         }
         let guide = self.mode == ExecutionMode::Guide;
@@ -284,7 +326,7 @@ impl<'a, C: Codec> Job<'a, C> {
                 if !self.changed_since(turn.before.as_ref()) {
                     turn.done = None;
                     turn.stopped = true;
-                    self.feedback.push("The last action had no visible effect after settling. Check the new screenshot. Do not repeat a submission. If already complete, explain why, otherwise try a different approach or ask for help.".into());
+                    self.feedback.push("The last action had no visible effect after settling. Check the new screenshot. Do not repeat a submission. If already complete, explain why. Otherwise try a different approach or state the obstacle.".into());
                 }
             }
             // An annotation or a promise alone does not fulfill an explicit
@@ -302,7 +344,7 @@ impl<'a, C: Codec> Job<'a, C> {
             {
                 turn.done = None;
                 turn.stopped = true;
-                self.feedback.push("No desktop action ran. Drawings and descriptions do not operate the app. Perform the requested action if safe, or ask a specific question with say and stop.".into());
+                self.feedback.push("No desktop action ran. Drawings and descriptions do not operate the app. Perform the requested action if safe, or report the specific obstacle with say and stop.".into());
             }
             if let Some(summary) = turn.done.as_deref().map(str::trim) {
                 if summary.is_empty() && spoken.is_none() && !reading.cut && !turn.acted {
@@ -436,7 +478,7 @@ impl<'a, C: Codec> Job<'a, C> {
         self.feedback.clear();
         let (lines, mut heard) = mpsc::unbounded_channel();
         let client = self.client;
-        let reference = self.history.epoch.prefix.clone();
+        let reference = self.reference();
         let reader = client.read(
             self.ctx,
             Prompt {
@@ -878,6 +920,7 @@ impl<C: Codec> Client<C> {
                     return Ok(Reading {
                         prose: parser.prose,
                         cut,
+                        empty: count == 0,
                     });
                 }
                 Err(error) if count > 0 => {
@@ -885,6 +928,7 @@ impl<C: Codec> Client<C> {
                     return Ok(Reading {
                         prose: vec![],
                         cut: true,
+                        empty: false,
                     });
                 }
                 Err(error) => error,
@@ -894,6 +938,7 @@ impl<C: Codec> Client<C> {
             // delivered the cut-off branch above precludes failover or replay.
             if let Sink::Deltas { has_backups, .. } = &sink
                 && (error.retry == Retry::Limited
+                    || error.context_full
                     || (*has_backups
                         && (matches!(error.retry, Retry::Unreachable | Retry::Unavailable)
                             || matches!(error.error, ModelError::DeadlineExceeded))))
@@ -977,9 +1022,21 @@ impl<C: Codec> Client<C> {
         .await?;
         let mut reply = C::Reply::default();
         let mut completed = false;
+        let mut exhausted = false;
         let mut read = 0;
         while let Some(record) = wire.next().await? {
             if completed {
+                continue;
+            }
+            // An output cap can arrive before any visible text (for example
+            // when reasoning exhausted the budget). Keep draining usage, but
+            // never forward a partial command from the final record.
+            if output_limit(&record) {
+                exhausted = true;
+                completed = true;
+                if !self.codec.drain_usage() {
+                    break;
+                }
                 continue;
             }
             let absorbed = self.codec.absorb(&mut reply, record)?;
@@ -1002,6 +1059,9 @@ impl<C: Codec> Client<C> {
                 break;
             }
         }
+        if exhausted {
+            return Ok(true);
+        }
         let answered = !C::text(&reply).trim().is_empty();
         match self.codec.finish(reply, completed, wire.records.done) {
             Ok(_) => Ok(false),
@@ -1014,6 +1074,16 @@ impl<C: Codec> Client<C> {
             Err(error) => Err(error.into()),
         }
     }
+}
+
+/// Stop before a terminal record can emit an incomplete command line.
+fn output_limit(record: &Value) -> bool {
+    record["choices"][0]["finish_reason"] == "length"
+        || record["candidates"][0]["finishReason"] == "MAX_TOKENS"
+        || record["done_reason"] == "length"
+        || (record["type"] == "message_delta" && record["delta"]["stop_reason"] == "max_tokens")
+        || (record["type"] == "response.incomplete"
+            && record["response"]["incomplete_details"]["reason"] == "max_output_tokens")
 }
 
 /// Local reasoning models may think aloud first. None of that is a command.

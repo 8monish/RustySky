@@ -76,12 +76,13 @@ Local loopback endpoints (`127.0.0.1`, `localhost`) skip API keys unless you exp
 
 Under `[control]`:
 - `execution_mode`:
+  - `"automatic"` allows direct action on locally typed requests, including actions that Standard would send for review. External clients cannot enable it over public IPC. The local Stop control, protected input checks, repeat guards and takeover remain active.
   - `"standard"` (default) runs routine actions directly and pauses risky actions at the local `Confirm` card.
   - `"step_confirm"` requires local confirmation before each desktop action and each still export.
   - `"dry_run"` plans and reports actions without touching the desktop (`executed = false`).
   - `"guide"` provides guidance without desktop input.
 - `engine`: how an HTTP Brain controls the desktop. Realtime Brains always use tool calls.
-  - `"freefall"` runs the [upstream Freefall planner](https://github.com/walidboulanouar/freefall/tree/5eacc6ac6225f3ae2a6d122ddeb70dbf8dff1f9d) for screen jobs. [Install its local runtime](../engine/freefall/README.md) first. Select it under **Settings → Desktop engine** or set `engine = "freefall"` under `[control]` and restart. Each job starts a Python process with the task, recent context and screen image. RustySky keeps provider credentials, model requests, screen capture, approvals, input and the HUD on the Rust side. Freefall can request additional confirmation. A missing runtime stops the job. Local shortcuts, text-only requests without a display and realtime voice keep their existing paths.
+  - `"freefall"` runs the [upstream Freefall planner](https://github.com/walidboulanouar/freefall/tree/5eacc6ac6225f3ae2a6d122ddeb70dbf8dff1f9d) for screen jobs. [Install its local runtime](../engine/freefall/README.md) first. Select **Adaptive** under **Settings → Desktop engine** or set `engine = "freefall"` under `[control]` and restart. Each job starts a Python process with the task, recent context and screen image. RustySky keeps provider credentials, model requests, screen capture, approvals, input and the HUD on the Rust side. Freefall can request additional confirmation. A missing runtime stops the job. Local shortcuts, text-only requests without a display and realtime voice keep their existing paths.
   - `"script"` (default) uses a native Rust adaptation of [Freefall](https://github.com/walidboulanouar/freefall). It streams complete command lines through the normal desktop controls. Questions can end with an answer or drawing. Actions can continue from fresh screenshots for up to 40 turns. The engine checks for repeated typing and unchanged screens before accepting completion. These checks cannot prove an action succeeded. Use Guide mode to prevent desktop input.
     - `model_timeout_secs` (or the provider's `timeout_secs`) limits each model request. After a transient failure the retries share up to 15 seconds. If a Gemini stream times out or becomes unavailable before any command arrives, the engine can retry the same request with a single response from the same model.
     - Opening the editor during a task cancels pending work. The replacement prompt receives the interrupted request as context for one turn. Cancelling the edit discards that context.
@@ -112,7 +113,15 @@ freefall_fallbacks = [
 
 Each attempted provider can receive the task, recent conversation and screen images. Its own charges may apply. A saved key alone never adds a provider to the list. Credentials stay with their respective endpoints. The OpenRouter output limit for Freefall is 1,024 tokens per request.
 
-Before any reply text arrives, HTTP 429, insufficient credits (402), an explicit Gemini free-tier billing denial or temporary service failures can switch routes automatically. Other permission failures stop the request. A partial reply cannot be replayed on another provider. Action confirmations still apply.
+Before any reply text arrives, HTTP 429, insufficient credits (402), an explicit Gemini free-tier billing denial, context or token limits and temporary service failures can switch routes automatically. Other permission failures stop the request. After a partial reply, Freefall plans the next step using the current state. An already delivered stream is never replayed on another provider.
+
+### Sessions and Persistent mode
+
+The sun and moon controls change both windows and the Sky bar. The app stores this preference in the appearance file alongside the main configuration. The glass effect samples a local wallpaper. On Windows, the minimize control in Sessions folds an idle window into the text field.
+
+The Sessions window uses a private connection to the local app. **Auto model** uses the configured route order. Other choices pin a single route to the selected conversation. Chat archives live in `sessions/<profile>.json` under the configuration directory. Temporary chats remain in memory. A compact reference of up to 12,000 characters retains recent messages and excerpts from older exchanges. The complete saved messages are available in the sidebar, including older pages.
+
+**Persistent** works with Freefall. Its time limit ranges from one minute to 8,760 hours. Between passes, a read-only check compares progress with the original request. Provider waits count against the same limit. Select Resume or enter “continue” after a pause to check the current state and continue the same task. The original deadline still applies and any power action is cleared. Closing the window or pressing Stop ends the run. The optional sleep or shutdown choice resets after submission. Only a successful verification starts the cancelable 30-second countdown. Timeout and cancellation never request a power change.
 
 RustySky observes numeric Retry-After and Gemini retry delays. During cooldown the next question skips the affected route. When every route is cooling down, a delay of up to eight seconds is retried once automatically within the job deadline. Longer waits pause the job and show the remaining time. The primary becomes eligible again automatically after its cooldown.
 

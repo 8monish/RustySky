@@ -2,8 +2,13 @@
 //! loads a widget toolkit.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod chat;
+mod chrome;
+mod glass;
+mod icons;
 mod intro;
 mod model;
+mod silk;
 mod sound;
 mod worker;
 
@@ -21,27 +26,63 @@ use eframe::egui::{
 use rustysky::{
     config::{
         AppConfig, Engine, HudAnchor, HudStyle, MemoryConfig, MemorySnapshot, MemoryStore,
-        ProviderConfig, persist::PreferencesPatch,
+        ProviderConfig, appearance, persist::PreferencesPatch,
     },
     control::{ActionPacing, ExecutionMode},
     daemon::RuntimeSettingsPatch,
 };
 
+use icons::Icon;
 use intro::Intro;
 use model::{Choice, KeyStatus, Role, Speed};
 use worker::{Done, HOSTS, Job};
 
 const TITLE: &str = "RustySky Settings";
 const SIZE: egui::Vec2 = vec2(640., 780.);
-const PAGE: Color32 = Color32::from_rgb(20, 20, 22);
-const CARD: Color32 = Color32::from_rgb(32, 32, 35);
-const FIELD: Color32 = Color32::from_rgb(47, 47, 51);
-const FIELD_HOVER: Color32 = Color32::from_rgb(58, 58, 63);
-const LINE: Color32 = Color32::from_rgb(48, 48, 53);
-const INK: Color32 = Color32::from_rgb(240, 240, 242);
-const MUTED: Color32 = Color32::from_rgb(154, 154, 162);
-const BLUE: Color32 = Color32::from_rgb(76, 128, 255);
-const RED: Color32 = Color32::from_rgb(255, 105, 97);
+const BLUE: Color32 = Color32::from_rgb(55, 100, 89);
+
+fn ink() -> Color32 {
+    if appearance::dark() {
+        Color32::from_rgb(236, 239, 236)
+    } else {
+        Color32::from_rgb(25, 32, 31)
+    }
+}
+fn muted() -> Color32 {
+    if appearance::dark() {
+        Color32::from_rgb(185, 195, 192)
+    } else {
+        Color32::from_rgb(60, 72, 69)
+    }
+}
+fn accent() -> Color32 {
+    if appearance::dark() {
+        Color32::from_rgb(169, 211, 197)
+    } else {
+        Color32::from_rgb(30, 85, 73)
+    }
+}
+fn danger() -> Color32 {
+    if appearance::dark() {
+        Color32::from_rgb(242, 169, 158)
+    } else {
+        Color32::from_rgb(141, 44, 43)
+    }
+}
+fn line_color() -> Color32 {
+    if appearance::dark() {
+        Color32::from_white_alpha(34)
+    } else {
+        Color32::from_black_alpha(35)
+    }
+}
+fn field() -> Color32 {
+    if appearance::dark() {
+        Color32::from_black_alpha(66)
+    } else {
+        Color32::from_white_alpha(116)
+    }
+}
 
 const SHORTCUTS: [&str; 6] = [
     "Ctrl+Space",
@@ -52,7 +93,7 @@ const SHORTCUTS: [&str; 6] = [
     "off",
 ];
 const ENGINES: [(Engine, &str); 3] = [
-    (Engine::Freefall, "Freefall"),
+    (Engine::Freefall, "Adaptive"),
     (Engine::Script, "Script"),
     (Engine::Tools, "Tools"),
 ];
@@ -61,7 +102,8 @@ const PACING: [(ActionPacing, &str); 3] = [
     (ActionPacing::Standard, "Standard"),
     (ActionPacing::Calm, "Calm"),
 ];
-const MODES: [(ExecutionMode, &str); 4] = [
+const MODES: [(ExecutionMode, &str); 5] = [
+    (ExecutionMode::Automatic, "Automatic for typed tasks"),
     (ExecutionMode::Standard, "Risky actions"),
     (ExecutionMode::StepConfirm, "Every action"),
     (ExecutionMode::Guide, "Never act, only show me"),
@@ -273,7 +315,7 @@ impl App {
         row(
             ui,
             "Desktop engine",
-            "Freefall needs local setup. Restart to apply.",
+            "Restart after changing the desktop engine.",
             |ui| {
                 if let Some(engine) = menu(ui, "engine", &config.control.engine, &labels(&ENGINES))
                 {
@@ -301,8 +343,8 @@ impl App {
         line(ui);
         row(
             ui,
-            "Ask me before",
-            "Stop always works, and moving the mouse takes over",
+            "Desktop permissions",
+            "Automatic runs typed tasks without step approvals.",
             |ui| {
                 let now = config.control.execution_mode;
                 if let Some(v) = menu(ui, "mode", &now, &labels(&MODES)) {
@@ -348,7 +390,16 @@ impl App {
                 }
                 if self.memory_draft.is_none()
                     && ui
-                        .add_enabled(self.busy == 0, egui::Button::new("Manage…"))
+                        .add_enabled_ui(self.busy == 0, |ui| {
+                            glass::icon_button(
+                                ui,
+                                Icon::Edit,
+                                "Manage memory",
+                                vec2(30., 30.),
+                                None,
+                            )
+                        })
+                        .inner
                         .clicked()
                 {
                     self.send(Job::ReadMemory);
@@ -366,13 +417,13 @@ impl App {
             } else {
                 "Reset"
             };
-            if ui.button(RichText::new(label).color(RED)).clicked() {
+            if ui.add(glass::Button::new(label).color(danger())).clicked() {
                 if self.confirm_reset {
                     self.send(Job::ResetMemory);
                 }
                 self.confirm_reset = !self.confirm_reset;
             }
-            if self.confirm_reset && ui.button("Keep").clicked() {
+            if self.confirm_reset && glass::plain(ui, "Keep").clicked() {
                 self.confirm_reset = false;
             }
         });
@@ -401,14 +452,14 @@ impl App {
                 if primary(ui, "Save memory").clicked() {
                     save = Some(draft.clone());
                 }
-                cancel = ui.button("Cancel").clicked();
+                cancel = glass::plain(ui, "Cancel").clicked();
                 ui.label(
                     RichText::new(format!(
                         "{} / {}",
                         draft.text.chars().count(),
                         MemoryStore::MAX_CHARS
                     ))
-                    .color(MUTED),
+                    .color(muted()),
                 );
             });
         });
@@ -427,7 +478,16 @@ impl App {
             "Custom instructions",
             "RustySky follows these in every session",
             |ui| {
-                if self.instructions.is_none() && ui.button("Edit…").clicked() {
+                if self.instructions.is_none()
+                    && glass::icon_button(
+                        ui,
+                        Icon::Edit,
+                        "Edit custom instructions",
+                        vec2(30., 30.),
+                        None,
+                    )
+                    .clicked()
+                {
                     self.instructions = Some(saved);
                 }
             },
@@ -453,7 +513,7 @@ impl App {
                     ..Default::default()
                 });
                 self.instructions = None;
-            } else if ui.button("Cancel").clicked() {
+            } else if glass::plain(ui, "Cancel").clicked() {
                 self.instructions = None;
             }
         });
@@ -490,7 +550,7 @@ impl App {
                 row(ui, "Address", "", |ui| {
                     let field = TextEdit::singleline(endpoint)
                         .hint_text("http://127.0.0.1:8000/v1")
-                        .desired_width(300.);
+                        .desired_width((ui.available_width() - 18.).clamp(64., 300.));
                     editor.dirty |= ui.add(field).changed();
                 });
             }
@@ -516,9 +576,17 @@ impl App {
                     }
                 } else {
                     if ui
-                        .add_enabled(!busy && !need_new_key, egui::Button::new("Find"))
+                        .add_enabled_ui(!busy && !need_new_key, |ui| {
+                            glass::icon_button(
+                                ui,
+                                Icon::Search,
+                                "Find models",
+                                vec2(30., 30.),
+                                None,
+                            )
+                        })
+                        .inner
                         .on_disabled_hover_text("Enter a new key for the changed address")
-                        .on_hover_text("Check the connection and list the models")
                         .clicked()
                     {
                         job = Some(Job::FindModels(role, trimmed(provider), editor.key.clone()));
@@ -526,7 +594,7 @@ impl App {
                     let model = provider.model.get_or_insert_default();
                     let field = TextEdit::singleline(model)
                         .hint_text("Model name")
-                        .desired_width(230.);
+                        .desired_width((ui.available_width() - 18.).clamp(64., 230.));
                     editor.dirty |= ui.add(field).changed();
                 }
             });
@@ -549,7 +617,7 @@ impl App {
                     let field = TextEdit::singleline(&mut editor.key)
                         .password(true)
                         .hint_text(hint)
-                        .desired_width(300.);
+                        .desired_width((ui.available_width() - 18.).clamp(64., 300.));
                     editor.dirty |= ui.add(field).changed();
                 });
             }
@@ -594,7 +662,7 @@ impl App {
                 if allow_fallback
                     && let Some((name, provider)) = &editor.provider
                     && !model::hears(provider)
-                    && ui.add_enabled(!busy, egui::Button::new("Save as fallback"))
+                    && ui.add_enabled(!busy, glass::Button::new("Save as fallback"))
                         .on_hover_text("Keep the current model. A new key is saved separately for this account.")
                         .clicked()
                 {
@@ -633,13 +701,24 @@ impl App {
                     |ui| {
                         let mut next = routes.clone();
                         if ui
-                            .add_enabled(self.busy == 0, egui::Button::new("Remove"))
-                            .on_hover_text("Keep the saved provider and key")
+                            .add_enabled_ui(self.busy == 0, |ui| {
+                                glass::icon_button(
+                                    ui,
+                                    Icon::Trash,
+                                    "Remove from fallbacks and keep the saved key",
+                                    vec2(30., 30.),
+                                    None,
+                                )
+                            })
+                            .inner
                             .clicked()
                         {
                             next.remove(index);
                         } else if ui
-                            .add_enabled(self.busy == 0 && index > 0, egui::Button::new("Move up"))
+                            .add_enabled_ui(self.busy == 0 && index > 0, |ui| {
+                                glass::icon(ui, Icon::Up)
+                            })
+                            .inner
                             .clicked()
                         {
                             next.swap(index - 1, index);
@@ -674,7 +753,7 @@ impl App {
             "Any other MCP client",
             "Add this as a local (stdio) server",
             |ui| {
-                if ui.button("Copy setup").clicked()
+                if glass::icon_button(ui, Icon::Copy, "Copy setup", vec2(30., 30.), None).clicked()
                     && let Ok(exe) = std::env::current_exe()
                 {
                     let exe =
@@ -695,6 +774,51 @@ impl App {
 
     fn live(&mut self, patch: RuntimeSettingsPatch) {
         self.send(Job::Live(patch));
+    }
+
+    /// Keep the window controls reachable when the settings scroll.
+    fn header(&self, ui: &mut Ui) -> bool {
+        let mut play = false;
+        egui::Panel::top("settings-header")
+            .frame(Frame::new().inner_margin(Margin::symmetric(18, 12)))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                glass::panel(ui, glass::Surface::Header, Margin::symmetric(12, 8), |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let start = ui.next_widget_position();
+                        ui.add(egui::Image::new(&self.logo).fit_to_exact_size(vec2(34., 34.)));
+                        ui.label(RichText::new("RustySky").size(20.).strong());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if chrome::controls(ui) {
+                                ui.ctx()
+                                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                            }
+                            if cfg!(windows) {
+                                ui.add_space(9.);
+                            }
+                            glass::theme_button(ui);
+                            play = glass::icon_button(
+                                ui,
+                                Icon::Play,
+                                "Play introduction",
+                                vec2(30., 30.),
+                                None,
+                            )
+                            .clicked();
+                            let end = ui.available_rect_before_wrap();
+                            chrome::drag(
+                                ui,
+                                egui::Rect::from_min_max(
+                                    egui::pos2(start.x, end.top()),
+                                    end.right_bottom(),
+                                ),
+                            );
+                        });
+                    });
+                });
+            });
+        play
     }
 
     fn footer(&mut self, ui: &mut Ui) {
@@ -726,10 +850,12 @@ impl App {
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let (text, color) = match &self.notice {
-                        Some((text, failed, _)) => (text.as_str(), if *failed { RED } else { INK }),
-                        None if self.busy > 0 => ("Working…", MUTED),
-                        None if self.running => ("RustySky is running", MUTED),
-                        None => ("RustySky is not running", MUTED),
+                        Some((text, failed, _)) => {
+                            (text.as_str(), if *failed { danger() } else { ink() })
+                        }
+                        None if self.busy > 0 => ("Working…", muted()),
+                        None if self.running => ("RustySky is running", muted()),
+                        None => ("RustySky is not running", muted()),
                     };
                     ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
                 });
@@ -741,14 +867,32 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.receive();
+        chrome::resize(ui);
         if let (Some(intro), Some(gl)) = (self.finished_intro.take(), frame.gl()) {
             intro.destroy(gl);
         }
         if let Some(intro) = &mut self.intro {
             let done = egui::CentralPanel::default()
-                .frame(Frame::new().fill(PAGE))
+                .frame(Frame::new().fill(Color32::from_rgb(232, 235, 232)))
                 .show(ui, |ui| intro.show(ui, &self.logo))
                 .inner;
+            // Sound and Skip use the upper right of the intro canvas.
+            if cfg!(windows) {
+                egui::Area::new(egui::Id::unique("intro-window-controls"))
+                    .anchor(egui::Align2::LEFT_TOP, vec2(14., 14.))
+                    .movable(false)
+                    .show(ui.ctx(), |ui| {
+                        ui.set_width(132.);
+                        glass::panel(ui, glass::Surface::Header, Margin::symmetric(8, 5), |ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if chrome::controls(ui) {
+                                    ui.ctx()
+                                        .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                                }
+                            });
+                        });
+                    });
+            }
             if done {
                 // The frame that still uses it is drawn after this returns.
                 self.finished_intro = self.intro.take();
@@ -756,9 +900,25 @@ impl eframe::App for App {
             }
             return;
         }
-        let page = Frame::new().fill(PAGE);
+        glass::wallpaper(ui);
+        if self.header(ui) {
+            let shortcut = match &self.config {
+                Some(config) => shown_shortcut(config),
+                None => default_shortcut(),
+            };
+            self.intro = Some(Intro::new(frame.gl(), shortcut));
+            resize(ui.ctx(), intro::SIZE, false);
+        }
+        let page = Frame::NONE;
         egui::Panel::bottom("footer")
-            .frame(page.inner_margin(Margin::symmetric(24, 12)))
+            .frame(
+                page.fill(if appearance::dark() {
+                    Color32::from_black_alpha(132)
+                } else {
+                    Color32::from_white_alpha(144)
+                })
+                .inner_margin(Margin::symmetric(24, 12)),
+            )
             .show_separator_line(false)
             .show(ui, |ui| self.footer(ui));
         egui::CentralPanel::default().frame(page).show(ui, |ui| {
@@ -766,26 +926,13 @@ impl eframe::App for App {
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     Frame::new()
-                        .inner_margin(Margin::symmetric(24, 20))
+                        .inner_margin(Margin {
+                            left: 24,
+                            right: 24,
+                            top: 2,
+                            bottom: 20,
+                        })
                         .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::Image::new(&self.logo).fit_to_exact_size(vec2(36., 36.)),
-                                );
-                                ui.add_space(4.);
-                                ui.label(RichText::new("RustySky").size(22.).strong());
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.button("Play introduction").clicked() {
-                                        let shortcut = match &self.config {
-                                            Some(config) => shown_shortcut(config),
-                                            None => default_shortcut(),
-                                        };
-                                        self.intro = Some(Intro::new(frame.gl(), shortcut));
-                                        resize(ui.ctx(), intro::SIZE, false);
-                                    }
-                                });
-                            });
-                            ui.add_space(14.);
                             let Some(config) = self.config.clone() else {
                                 return;
                             };
@@ -810,11 +957,17 @@ impl eframe::App for App {
     }
 }
 
-/// Change between the introduction, which has no title bar, and the settings.
+/// Switch scenes without disturbing a maximized or full-screen window.
 fn resize(ctx: &egui::Context, size: egui::Vec2, decorated: bool) {
     use egui::ViewportCommand::{Decorations, InnerSize, OuterPosition};
     let old = ctx.input(|i| i.viewport().outer_rect);
-    ctx.send_viewport_cmd(Decorations(decorated));
+    if !cfg!(windows) {
+        ctx.send_viewport_cmd(Decorations(decorated));
+    }
+    if ctx.input(|i| i.viewport().maximized == Some(true) || i.viewport().fullscreen == Some(true))
+    {
+        return;
+    }
     ctx.send_viewport_cmd(InnerSize(size));
     // Wayland does not report a position, and its compositor decides anyway.
     if let Some(old) = old {
@@ -876,15 +1029,15 @@ fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
         ui.label(RichText::new(title).size(15.).strong());
         ui.add_space(6.);
     }
-    Frame::new()
-        .fill(CARD)
-        .stroke(Stroke::new(1., LINE))
-        .corner_radius(14)
-        .inner_margin(Margin::symmetric(18, 4))
-        .show(ui, |ui| {
+    glass::panel(
+        ui,
+        glass::Surface::Settings,
+        Margin::symmetric(18, 4),
+        |ui| {
             ui.set_width(ui.available_width());
             body(ui);
-        });
+        },
+    );
     ui.add_space(22.);
 }
 
@@ -892,14 +1045,16 @@ fn row(ui: &mut Ui, title: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
     ui.add_space(10.);
     ui.horizontal(|ui| {
         ui.set_min_height(32.);
+        let label_width = (ui.available_width() - 225.).max(120.);
         ui.vertical(|ui| {
+            ui.set_max_width(label_width);
             ui.spacing_mut().item_spacing.y = 2.;
             if detail.is_empty() {
                 ui.add_space(6.);
             }
             ui.label(title);
             if !detail.is_empty() {
-                ui.label(RichText::new(detail).size(12.).color(MUTED));
+                ui.label(RichText::new(detail).size(12.).color(muted()));
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), control);
@@ -909,14 +1064,14 @@ fn row(ui: &mut Ui, title: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
 
 fn note(ui: &mut Ui, text: &str) {
     ui.add_space(12.);
-    ui.label(RichText::new(text).color(MUTED));
+    ui.label(RichText::new(text).color(muted()));
     ui.add_space(12.);
 }
 
 fn line(ui: &mut Ui) {
     let rect = ui.available_rect_before_wrap();
     ui.painter()
-        .hline(rect.x_range(), rect.top(), Stroke::new(1., LINE));
+        .hline(rect.x_range(), rect.top(), Stroke::new(1., line_color()));
 }
 
 /// Returns a newly chosen value only.
@@ -931,40 +1086,68 @@ fn menu<T: PartialEq + Clone>(
         .find(|(value, _)| value == current)
         .map_or("Choose…", |(_, label)| label);
     let mut chosen = None;
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(shown)
-        .height(360.)
-        .show_ui(ui, |ui| {
+    ui.push_id(id, |ui| {
+        glass::menu(ui, shown, ui.available_width().min(206.), |ui| {
             for (value, label) in options {
                 if ui.selectable_label(value == current, label).clicked() && value != current {
                     chosen = Some(value.clone());
                 }
             }
-        });
+        })
+    });
     chosen
 }
 
 fn primary(ui: &mut Ui, label: &str) -> egui::Response {
-    ui.add(egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(BLUE))
+    glass::button(ui, label, vec2(72., 32.), true)
 }
 
 fn switch(ui: &mut Ui, on: bool, label: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(42., 24.), egui::Sense::click());
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, ui.is_enabled(), on, label));
-    let at = ui.ctx().animate_bool(response.id, on);
+    let at = glass::spring(
+        ui,
+        response.id.with("toggle"),
+        u8::from(on) as f32,
+        rustysky::overlay::rust_glass::Tuning::BOUNCY,
+    );
+    let pressed = glass::spring(
+        ui,
+        response.id.with("hold"),
+        u8::from(response.is_pointer_button_down_on()) as f32,
+        rustysky::overlay::rust_glass::Tuning::PRESS,
+    );
     let painter = ui.painter();
-    painter.rect_filled(rect, 12., FIELD_HOVER.lerp_to_gamma(BLUE, at));
+    painter.rect_filled(
+        rect,
+        12.,
+        if appearance::dark() {
+            Color32::from_rgb(79, 84, 84)
+        } else {
+            Color32::from_rgb(148, 156, 152)
+        }
+        .lerp_to_gamma(Color32::from_rgb(68, 123, 106), at.clamp(0., 1.)),
+    );
     if response.has_focus() {
         painter.rect_stroke(
             rect.expand(2.),
             14.,
-            Stroke::new(1.5, BLUE),
+            Stroke::new(1.5, accent()),
             egui::StrokeKind::Outside,
         );
     }
     let x = egui::lerp(rect.left() + 12. ..=rect.right() - 12., at);
-    painter.circle_filled(egui::pos2(x, rect.center().y), 9., Color32::WHITE);
+    let knob = egui::Rect::from_center_size(
+        egui::pos2(x, rect.center().y),
+        vec2(19. + pressed * 5., 19. + pressed * 1.5),
+    );
+    painter.rect_filled(
+        knob.translate(vec2(0., 1.3)),
+        10.,
+        Color32::from_black_alpha(30),
+    );
+    painter.rect_filled(knob, 10., Color32::WHITE);
     response.clicked()
 }
 
@@ -985,7 +1168,27 @@ fn style(ctx: &egui::Context) {
             .insert(0, "system".into());
     }
     ctx.set_fonts(fonts);
-    ctx.set_theme(egui::Theme::Dark);
+    appearance::refresh();
+    colors(ctx);
+}
+
+fn colors(ctx: &egui::Context) {
+    let dark = appearance::dark();
+    ctx.set_theme(if dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    });
+    let card = if dark {
+        Color32::from_rgb(38, 43, 42)
+    } else {
+        Color32::from_rgb(229, 233, 228)
+    };
+    let hover = if dark {
+        Color32::from_white_alpha(38)
+    } else {
+        Color32::from_white_alpha(182)
+    };
     ctx.all_styles_mut(|style| {
         for (text, size) in [
             (TextStyle::Body, 14.),
@@ -1000,28 +1203,41 @@ fn style(ctx: &egui::Context) {
         style.spacing.interact_size.y = 32.;
         style.spacing.item_spacing.x = 8.;
         let v = &mut style.visuals;
+        *v = if dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
         v.override_text_color = None;
-        v.panel_fill = PAGE;
-        v.window_fill = CARD;
-        v.window_stroke = Stroke::new(1., LINE);
-        v.menu_corner_radius = CornerRadius::same(10);
-        v.text_edit_bg_color = Some(FIELD);
-        v.selection.bg_fill = BLUE.gamma_multiply(0.6);
-        v.selection.stroke = Stroke::new(1., INK);
+        v.panel_fill = card;
+        v.window_fill = card;
+        v.window_stroke = Stroke::new(1., line_color());
+        v.window_corner_radius = CornerRadius::same(21);
+        v.menu_corner_radius = CornerRadius::same(15);
+        v.text_edit_bg_color = Some(field());
+        v.selection.bg_fill = if dark {
+            Color32::from_rgb(69, 97, 90)
+        } else {
+            Color32::from_rgb(166, 198, 187)
+        };
+        v.selection.stroke = Stroke::new(1., ink());
         for (widget, fill) in [
-            (&mut v.widgets.noninteractive, CARD),
-            (&mut v.widgets.inactive, FIELD),
-            (&mut v.widgets.hovered, FIELD_HOVER),
-            (&mut v.widgets.active, FIELD_HOVER),
-            (&mut v.widgets.open, FIELD_HOVER),
+            (&mut v.widgets.noninteractive, card),
+            (&mut v.widgets.inactive, field()),
+            (&mut v.widgets.hovered, hover),
+            (&mut v.widgets.active, hover),
+            (&mut v.widgets.open, hover),
         ] {
             widget.bg_fill = fill;
             widget.weak_bg_fill = fill;
-            widget.bg_stroke = Stroke::NONE;
-            widget.fg_stroke = Stroke::new(1., INK);
-            widget.corner_radius = CornerRadius::same(9);
+            widget.bg_stroke = Stroke::new(1., line_color());
+            widget.fg_stroke = Stroke::new(1., ink());
+            widget.corner_radius = CornerRadius::same(15);
             widget.expansion = 0.;
         }
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1., line_color());
+        v.widgets.hovered.expansion = 1.;
+        v.widgets.active.expansion = 1.5;
     });
 }
 
@@ -1066,6 +1282,12 @@ fn focus_existing() -> bool {
 }
 
 fn main() -> ExitCode {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--sessions")
+    {
+        return chat::run();
+    }
     let mut args = std::env::args_os().skip(1);
     let explicit = match (args.next(), args.next()) {
         (Some(flag), Some(path)) if flag == "--config" => {
@@ -1085,7 +1307,7 @@ fn main() -> ExitCode {
     let first_run = first_run();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(TITLE)
-        .with_decorations(!first_run)
+        .with_decorations(!cfg!(windows) && !first_run)
         .with_inner_size(if first_run { intro::SIZE } else { SIZE })
         .with_min_inner_size([540., 420.]);
     if let Some(icon) = icon(64) {

@@ -1168,11 +1168,36 @@ async fn runtime_modes_guard_instant_model_and_submitted_actions() {
                     .await
                     .unwrap();
             }
-            ExecutionMode::Standard => unreachable!(),
+            ExecutionMode::Automatic | ExecutionMode::Standard => unreachable!(),
         }
         assert!(io.applied.lock().unwrap().is_empty());
         handle.stop().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn automatic_does_not_skip_review_for_external_submissions() {
+    use rustysky::control::{ExecutionMode, ResultMsg};
+    let io = Arc::new(Harness::default());
+    let mut cfg = support::config();
+    cfg.execution_mode = ExecutionMode::Automatic;
+    let handle = io.start_with_config(cfg).await;
+    let result = handle
+        .submit(
+            envelope(&handle.status().await.unwrap()),
+            Update::Ready(Action::Key {
+                chord: vec!["ctrl".into(), "w".into()],
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(result, ResultMsg::Nack { .. }));
+    assert!(io.applied.lock().unwrap().is_empty());
+    handle
+        .cancel_review(io.last_review().review_id)
+        .await
+        .unwrap();
+    handle.stop().await.unwrap();
 }
 
 #[tokio::test]

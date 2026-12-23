@@ -34,6 +34,8 @@ enum Reason {
     Daily,
     Rate,
     Unavailable,
+    OutputLimit,
+    ContextLimit,
 }
 
 impl Reason {
@@ -43,11 +45,19 @@ impl Reason {
             Self::Daily => "HTTP 429. Daily quota reached",
             Self::Rate => "HTTP 429. Rate limited",
             Self::Unavailable => "Provider unavailable",
+            Self::OutputLimit => "Output stopped early",
+            Self::ContextLimit => "Context limit reached",
         }
     }
 }
 
 pub(in crate::models::exchange) struct Pool(Vec<Route>);
+
+impl Pool {
+    pub(in crate::models::exchange) fn labels(&self) -> Vec<String> {
+        self.0.iter().map(|r| r.label.clone()).collect()
+    }
+}
 
 impl Route {
     fn new(cfg: &Settings) -> Self {
@@ -75,6 +85,8 @@ impl Route {
 }
 
 pub(super) struct Plan<'a> {
+    pub book: Option<&'a crate::config::sessions::SessionBook>,
+    pub chat: &'a crate::config::sessions::Context,
     pub ctx: &'a Ctx,
     pub events: &'a Events<BrainEvent>,
     pub prompt: Prompt<'a>,
@@ -136,7 +148,13 @@ impl<C: Codec> Client<C> {
                 .await
                 .map_err(AttemptError::script_failure);
         };
-        let has_backups = pool.0.len() > 1;
+        let pinned = plan.chat.pinned.as_deref();
+        if pinned.is_some_and(|id| !pool.0.iter().any(|r| r.label == id)) {
+            return Err(ModelError::Config(
+                "Pinned model unavailable. Choose Auto or another model.".into(),
+            ));
+        }
+        let has_backups = pinned.is_none() && pool.0.len() > 1;
         let mut reason = Reason::Unavailable;
         let mut tried = false;
         // One short automatic wait is safe before any model text or
@@ -144,7 +162,11 @@ impl<C: Codec> Client<C> {
         let mut waited = false;
         loop {
             let mut earliest: Option<Instant> = None;
+            let mut too_large = false;
             for route in &pool.0 {
+                if pinned.is_some_and(|id| id != route.label) {
+                    continue;
+                }
                 if let Some((until, cause)) = *route.cooldown.lock().unwrap()
                     && until > Instant::now()
                 {
@@ -152,7 +174,7 @@ impl<C: Codec> Client<C> {
                     earliest = Some(earliest.map_or(until, |t| t.min(until)));
                     continue;
                 }
-                if route.provider.is_some() {
+                if route.provider.is_some() && pinned.is_none() {
                     plan.events
                         .emit(BrainEvent::Progress(format!(
                             "{} · {}",
@@ -165,6 +187,9 @@ impl<C: Codec> Client<C> {
                     self.config.usage.record_retry();
                 }
                 tried = true;
+                if let Some(book) = plan.book {
+                    book.routed(&route.label);
+                }
                 let result = match &route.provider {
                     None => self.send_plan(&plan, has_backups).await,
                     Some(Alternative::Gemini(c)) => c.send_plan(&plan, has_backups).await,
@@ -172,10 +197,31 @@ impl<C: Codec> Client<C> {
                     Some(Alternative::Responses(c)) => c.send_plan(&plan, has_backups).await,
                 };
                 let error = match result {
-                    Ok(reading) => return Ok(reading),
+                    Ok(reading) => {
+                        // An incomplete stream may already have executed valid
+                        // lines. Let Freefall re-plan from the resulting frame
+                        // on the next model. Never replay this response.
+                        if reading.cut
+                            && has_backups
+                            && (reading.empty || plan.chat.assignment.is_some())
+                        {
+                            reason = Reason::OutputLimit;
+                            let until = route.defer(Duration::from_secs(30), reason);
+                            if reading.empty {
+                                earliest = Some(earliest.map_or(until, |t| t.min(until)));
+                                continue;
+                            }
+                        }
+                        return Ok(reading);
+                    }
                     Err(error) => error,
                 };
-                if pool.0.len() == 1 && (error.tier_unavailable || error.status == Some(402)) {
+                if error.context_full {
+                    too_large = true;
+                    reason = Reason::ContextLimit;
+                    continue;
+                }
+                if !has_backups && (error.tier_unavailable || error.status == Some(402)) {
                     return Err(error.script_failure());
                 }
                 let delay = match error.retry {
@@ -215,6 +261,9 @@ impl<C: Codec> Client<C> {
                 let until = route.defer(delay.max(Duration::from_secs(1)), reason);
                 earliest = Some(earliest.map_or(until, |t| t.min(until)));
             }
+            if too_large && earliest.is_none() {
+                return Err(ModelError::Config("This request exceeds the available models’ context windows. Shorten the prompt or choose a larger model.".into()));
+            }
             let until = earliest.expect("the primary route is always present");
             let delay = until.saturating_duration_since(Instant::now());
             if !waited && delay <= Duration::from_secs(8) && until < plan.ctx.deadline {
@@ -227,9 +276,18 @@ impl<C: Codec> Client<C> {
                 tokio::time::sleep_until(until).await;
                 continue;
             }
-            let seconds = delay.as_secs() + 1;
+            let seconds = (delay.as_secs_f64().ceil() as u64).max(1);
+            let unit = if seconds == 1 { "second" } else { "seconds" };
+            if let Some(task) = &plan.chat.assignment {
+                task.report(crate::config::sessions::Signal::Cooling(delay));
+            }
+            let target = if pinned.is_some() {
+                "The selected model is cooling down"
+            } else {
+                "All configured models are cooling down"
+            };
             return Err(ModelError::Transport(format!(
-                "{}. All configured models are cooling down. Try again in {seconds} seconds.",
+                "{}. {target}. Retry available in {seconds} {unit}.",
                 reason.label()
             )));
         }

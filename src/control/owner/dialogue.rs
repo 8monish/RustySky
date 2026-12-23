@@ -787,7 +787,7 @@ impl Owner {
                 .then(|| instant::parse(&text))
                 .flatten()
         };
-        self.admit_command(origin, text, reply, instant).await;
+        self.admit_command(origin, text, reply, instant, None).await;
     }
 
     pub(super) fn reject_command(&self, reply: Option<CommandReply>, error: ControlError) {
@@ -804,6 +804,7 @@ impl Owner {
         text: String,
         reply: Option<CommandReply>,
         instant: Option<Update>,
+        assignment: Option<crate::config::sessions::Assignment>,
     ) {
         let external_voice_grant = origin == CommandOrigin::CommittedSpeech
             && reply.is_some()
@@ -848,6 +849,9 @@ impl Owner {
             }
             match result {
                 Ok(snapshot) => {
+                    if let Some(pass) = assignment {
+                        pass.report(crate::config::sessions::Signal::Local);
+                    }
                     self.apply_memory_snapshot(snapshot);
                     self.overlay
                         .set_companion_outcome(CommandOutcome::Completed);
@@ -922,6 +926,12 @@ impl Owner {
         self.begin_turn();
         self.command_origin = Some(origin);
         self.command_acted = false;
+        if origin == CommandOrigin::LocalText
+            && let Some(book) = &self.runtime.chats
+            && !matches!(instant, Some(Update::Ready(Action::Text(_))))
+        {
+            book.begin(&text, assignment);
+        }
         let reply = match reply {
             Some(CommandReply::Accepted(tx)) => Some(tx),
             Some(CommandReply::Terminal(tx)) => {
@@ -1054,9 +1064,11 @@ impl Owner {
             item
         });
         let still_enabled = self.still_enabled();
-        let events = brain::STILL_EXPORT.sync_scope(still_enabled, || {
-            INTERRUPTED_REQUEST.sync_scope(self.edit_history.take(), || {
-                self.models.brain.open(ctx, inputs.boxed())
+        let events = DESKTOP_CHAT.sync_scope(self.runtime.chats.clone(), || {
+            brain::STILL_EXPORT.sync_scope(still_enabled, || {
+                INTERRUPTED_REQUEST.sync_scope(self.edit_history.take(), || {
+                    self.models.brain.open(ctx, inputs.boxed())
+                })
             })
         });
         Dialogue {
@@ -1556,6 +1568,9 @@ impl Owner {
                 }
             }
             BrainEvent::Progress(status) => {
+                if let Some(book) = &self.runtime.chats {
+                    book.progress(&status);
+                }
                 if self.status.state == Running && self.pending.is_none() {
                     self.reply.progress = clipped(&status, 120);
                     if let Err(error) = self.present().await {
@@ -1564,6 +1579,9 @@ impl Owner {
                 }
             }
             BrainEvent::TextDelta(text) => {
+                if let Some(book) = &self.runtime.chats {
+                    book.delta(&text);
+                }
                 self.reply.push(&text);
                 // Whole sentences arrive here. A token stream would repaint the
                 // bar dozens of times, so that one is shown when the turn ends.

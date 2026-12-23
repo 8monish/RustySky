@@ -428,6 +428,7 @@ async fn http_error(response: reqwest::Response) -> AttemptError {
             .map(Duration::from_secs),
         daily: false,
         tier_unavailable: false,
+        context_full: code == 413,
     };
     // The transcription streaming probe matches these exact strings to retry.
     if matches!(code, 400 | 422 | 501) && response.url().path().ends_with("/audio/transcriptions") {
@@ -603,6 +604,7 @@ pub(in crate::models) struct AttemptError {
     pub retry_after: Option<Duration>,
     pub daily: bool,
     pub tier_unavailable: bool,
+    pub context_full: bool,
 }
 
 impl From<ModelError> for AttemptError {
@@ -614,6 +616,7 @@ impl From<ModelError> for AttemptError {
             retry_after: None,
             daily: false,
             tier_unavailable: false,
+            context_full: false,
         }
     }
 }
@@ -622,6 +625,23 @@ impl AttemptError {
     // Gemini frequently sends RetryInfo in the JSON body without Retry-After.
     // Extract only the timing and quota category, never the raw error message.
     fn quota_details(&mut self, error: &Value) {
+        if matches!(self.status, Some(400 | 413 | 422)) {
+            let message = error["message"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            self.context_full = self.status == Some(413)
+                || error["code"] == "context_length_exceeded"
+                || [
+                    "context length",
+                    "context window",
+                    "too many input tokens",
+                    "input token count",
+                    "maximum number of tokens",
+                ]
+                .iter()
+                .any(|needle| message.contains(needle));
+        }
         // A generic 403 (including a policy refusal) must never trigger
         // another provider. Only recognize Google's specific billing denial.
         self.tier_unavailable = self.status == Some(403)
@@ -701,11 +721,13 @@ impl AttemptError {
         let code = value["code"]
             .as_u64()
             .or_else(|| value["code"].as_str()?.parse().ok());
-        if let Some(status @ (401..=403)) = code {
+        if let Some(status @ (400..=403 | 413 | 422)) = code {
             failure.retry = Retry::Never;
             failure.status = Some(status as u16);
         } else if retry == Retry::Limited {
             failure.status = Some(429);
+        } else if value["code"] == "context_length_exceeded" {
+            failure.status = Some(400);
         }
         failure.quota_details(value);
         failure

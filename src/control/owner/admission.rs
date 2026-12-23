@@ -116,6 +116,14 @@ impl SafetyAdmission {
         } else {
             None
         };
+        // Direct mode can only reach this point for an admitted, local text
+        // turn. A remote submit, speech or a model cannot award it to itself.
+        if mode == ExecutionMode::Automatic
+            && !matches!(entry, Some(TextEntryEvidence::UnknownFocus { .. }))
+        {
+            work.decider_calls_saved += 1;
+            return Ok(AdmissionDecision::Allow);
+        }
         let floor = if self.requested
             || mode == ExecutionMode::StepConfirm
             || matches!(entry, Some(TextEntryEvidence::UnknownFocus { .. }))

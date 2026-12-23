@@ -156,6 +156,7 @@ pub(super) struct Owner {
     edit_return: Option<SessionState>,
     /// One interrupted local request, available only to the editor replacing it.
     edit_history: Option<Arc<str>>,
+    paused_work: Option<session::PausedWork>,
     authority: authority::Authority,
     voice_grant: Option<GrantLease>,
     memory_reload_task: Option<MemoryReloadTask>,
@@ -282,6 +283,7 @@ impl Owner {
             runtime,
             edit_return: None,
             edit_history: None,
+            paused_work: None,
             authority: authority::Authority::new(),
             voice_grant: None,
             memory_reload_task: None,
@@ -407,7 +409,7 @@ impl Owner {
                 (origin, text, reply, shortcut) = async { self.browser_check.as_mut().unwrap().await }, if self.browser_check.is_some() => {
                     self.browser_check = None;
                     match shortcut {
-                        Ok(update) => self.admit_command(origin, text, reply, Some(update)).await,
+                        Ok(update) => self.admit_command(origin, text, reply, Some(update), None).await,
                         Err(error) => self.reject_command(reply, error),
                     }
                 }
@@ -640,6 +642,9 @@ impl Owner {
             Control::Resume(reply) => {
                 let _ = reply.send(self.resume().await);
             }
+            Control::ResumeLocal(reply) => {
+                let _ = reply.send(self.resume_local().await);
+            }
             Control::Interrupt(envelope, update, reply) => {
                 let destination = Destination {
                     caller: Some(reply),
@@ -648,6 +653,37 @@ impl Owner {
                 self.submit(envelope, update, destination).await;
             }
             Control::Command(origin, text, reply) => self.command(origin, text, Some(reply)).await,
+            Control::ChangeChat(id, change, tx) => {
+                let _ = tx.send(self.change_chat(id, change).await);
+            }
+            Control::CancelChat(grant, tx) => {
+                let result = if self.authority.holds(grant)
+                    && matches!(self.status.state, Running | Reviewing)
+                    && self.command_origin == Some(CommandOrigin::LocalText)
+                {
+                    self.interrupt(Terminated).await
+                } else {
+                    Ok(())
+                };
+                let _ = tx.send(result);
+            }
+            Control::ChatCommand(grant, id, text, assignment, tx) => {
+                if !self.authority.holds(grant) {
+                    let _ = tx.send(Err(ControlError::Blocked(self.status.state)));
+                } else if let Err(error) = self.check_chat(id, None) {
+                    let _ = tx.send(Err(error));
+                } else {
+                    let reply = Some(CommandReply::Terminal(tx));
+                    if assignment.is_some() {
+                        // Persistent passes need a fresh capture and a model
+                        // result, even if the initial text matches a shortcut.
+                        self.admit_command(CommandOrigin::LocalText, text, reply, None, assignment)
+                            .await;
+                    } else {
+                        self.command(CommandOrigin::LocalText, text, reply).await;
+                    }
+                }
+            }
             Control::ResetSession(reason, reply) => {
                 let _ = reply.send(self.reset_session(reason).await);
             }
@@ -730,7 +766,7 @@ impl Owner {
                     return;
                 }
                 if matches!(self.status.state, Paused | Editing) {
-                    let _ = self.resume().await;
+                    let _ = self.resume_local().await;
                 }
             }
             OverlayEvent::ConfirmClicked(click) => {
@@ -754,6 +790,12 @@ impl Owner {
             OverlayEvent::SubmitCommand(text) => {
                 // Only an explicit commit from the local editor can resume editing.
                 if self.status.state == Editing {
+                    if self.paused_work.is_some() && crate::config::sessions::resume_phrase(&text) {
+                        if let Err(error) = self.resume_local().await {
+                            self.report_error(error);
+                        }
+                        return;
+                    }
                     let history = self.edit_history.take();
                     match self.resume().await {
                         Ok(()) => {
@@ -811,7 +853,7 @@ impl Owner {
             }
             StartRecording | StopRecording => return,
             Resume => {
-                let _ = self.resume().await;
+                let _ = self.resume_local().await;
             }
             Stop | Quit => {
                 let _ = self.interrupt(Terminated).await;
@@ -854,7 +896,11 @@ impl Owner {
             ResetSession => {
                 let _ = self.reset_session(SessionResetReason::UserRequested).await;
             }
-            ShowAgentPermission | ReplayHistory { .. } | OpenConsole | OpenSettings => return,
+            ShowAgentPermission
+            | ReplayHistory { .. }
+            | OpenConsole
+            | OpenSettings
+            | OpenSessions(_) => return,
         }
         self.refresh_local_panel();
     }
@@ -1305,7 +1351,7 @@ impl Owner {
             && self.desktop.capabilities().capture
             && self.overlay.is_visible_surface()
             && match self.config.execution_mode {
-                ExecutionMode::Standard => true,
+                ExecutionMode::Automatic | ExecutionMode::Standard => true,
                 ExecutionMode::StepConfirm => {
                     self.overlay.supports_confirmation() && self.intervention_available()
                 }
@@ -1500,6 +1546,11 @@ impl Owner {
                 || self.client_observation.is_some(),
         };
         let mut work = self.work_for(&reply);
+        if work.ctx.execution_mode == ExecutionMode::Automatic
+            && (reply.caller.is_some() || self.command_origin != Some(CommandOrigin::LocalText))
+        {
+            work.ctx.execution_mode = ExecutionMode::Standard;
+        }
         let outstanding = self.progress.awaiting_capture();
         self.job = Some(Box::pin(async move {
             let mut result = admission.decide(&update, &mut work).await;

@@ -180,10 +180,18 @@ async fn exercise(app: AppConfig, credentials: EnvFileStore) {
     let models = build_models_for_app(&app, &credentials).unwrap();
     let desk = Arc::new(Harness::default());
     let buttons = Arc::new(Buttons::new(desk.clone()));
-    let control =
-        rustysky::control::start_control(config(), buttons.clone(), desk.clone(), None, models)
-            .await
-            .unwrap();
+    let control = rustysky::control::start_control(
+        ControlConfig {
+            execution_mode: app.control.execution_mode,
+            ..config()
+        },
+        buttons.clone(),
+        desk.clone(),
+        None,
+        models,
+    )
+    .await
+    .unwrap();
     let job = Job { desk, control };
     let job = &job;
     let ask = |prompt: &'static str| async move {
@@ -310,6 +318,7 @@ async fn openrouter_button(model: &str) {
         version = 1
         [control]
         engine = "freefall"
+        execution_mode = "automatic"
         freefall_fallbacks = ["openrouter"]
         [routing]
         brain = "quota_fixture"
@@ -355,6 +364,41 @@ async fn live_gemini_to_free_vision_windows_button() {
         model = "particle-ai/particle-1:free"
         api_key_env = "OPENROUTER_API_KEY"
         reasoning_effort = "low"
+        timeout_secs = 35
+    "#,
+    )
+    .unwrap();
+    let root = rustysky::config::default_config_dir().unwrap();
+    exercise(app, EnvFileStore::new(root.join("env"))).await;
+}
+
+#[tokio::test]
+#[ignore = "uses account quota, isolated window and synthetic test pixels only"]
+async fn live_automatic_multimodel_windows_button() {
+    let app = AppConfig::from_toml_str(
+        r#"
+        version = 1
+        [control]
+        engine = "freefall"
+        execution_mode = "automatic"
+        freefall_fallbacks = [
+          {provider="gemini",model="gemini-3.5-flash-lite"},
+          {provider="gemini",model="gemini-3.1-flash-lite"},
+          {provider="openrouter",model="google/gemma-4-31b-it:free"},
+          {provider="openrouter",model="particle-ai/particle-1:free"}
+        ]
+        [routing]
+        brain = "gemini"
+        [providers.gemini]
+        kind = "gemini-http"
+        model = "gemini-3.5-flash"
+        timeout_secs = 35
+        [providers.openrouter]
+        kind = "openai-compat"
+        endpoint = "https://openrouter.ai/api/v1"
+        model = "particle-ai/particle-1:free"
+        reasoning_effort = "low"
+        api_key_env = "OPENROUTER_API_KEY"
         timeout_secs = 35
     "#,
     )

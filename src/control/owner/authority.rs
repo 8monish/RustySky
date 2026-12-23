@@ -109,6 +109,12 @@ impl Authority {
             .map(|g| g.owner)
     }
 
+    /// A window from an earlier session cannot cancel a later holder, even
+    /// when both windows use the same type of grant.
+    pub(super) fn holds(&self, id: GrantId) -> bool {
+        self.grant.is_some_and(|grant| grant.id == id) && self.current_owner().is_some()
+    }
+
     /// Acquires the single foreground grant if unheld or expired.
     pub fn acquire(
         &mut self,

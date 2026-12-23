@@ -10,6 +10,15 @@ use crate::{
 mod render;
 pub use render::render;
 
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SessionDraft(pub String);
+
+impl std::fmt::Debug for SessionDraft {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SessionDraft(..)")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PanelAction {
     TogglePanel,
@@ -20,6 +29,7 @@ pub enum PanelAction {
     ToggleMute,
     /// Open the Sky text field, reactivating a stopped session.
     OpenBar,
+    OpenSessions(SessionDraft),
     StartVoice,
     StopVoice,
     OpenSettings,
@@ -401,6 +411,7 @@ mod tests {
                     SetMode(ExecutionMode::DryRun),
                     SetMode(ExecutionMode::StepConfirm),
                     SetMode(ExecutionMode::Standard),
+                    SetMode(ExecutionMode::Automatic),
                 ],
             ),
             (
@@ -515,14 +526,12 @@ mod tests {
                     PILL.y + PILL.height as i32 + (8. * scale).round() as i32
                 );
                 assert_eq!(view.pixels.pixel(0, 0).unwrap().alpha(), 0);
-                assert_eq!(view.pixels.pixel(b.width / 2, 0).unwrap().alpha(), 255);
-                assert_eq!(
-                    view.pixels
-                        .pixel(b.width / 2, (5. * scale) as u32)
-                        .unwrap()
-                        .alpha(),
-                    245
-                );
+                // The translucent white rim covers a partial pixel at half scale.
+                let rim = view.pixels.pixel(b.width / 2, 0).unwrap();
+                let glass = view.pixels.pixel(b.width / 2, (5. * scale) as u32).unwrap();
+                assert_eq!(glass.alpha(), 242);
+                assert!(rim.alpha() > glass.alpha());
+                assert!(glass.red() > 210 && glass.green() > 210 && glass.blue() > 210);
                 assert!(
                     view.targets()
                         .all(|(_, t)| !matches!(t, Skin | Action(ReplayHistory { .. })))

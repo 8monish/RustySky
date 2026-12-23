@@ -1579,6 +1579,7 @@ async fn a_failed_model_call_reaches_the_client_the_status_and_the_history() {
         None,
         models,
         ControlRuntime {
+            chats: None,
             start_muted: false,
             pricing: None,
             telemetry: Some((

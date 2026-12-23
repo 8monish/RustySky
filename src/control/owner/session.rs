@@ -11,6 +11,11 @@ pub(super) struct Turn {
     steps: Vec<HistoryStep>,
 }
 
+pub(super) enum PausedWork {
+    Bar(Arc<str>),
+    Sessions(crate::config::sessions::ResumeSender),
+}
+
 impl Owner {
     pub(super) fn proposal_origin(&self) -> ProposalOrigin {
         ProposalOrigin {
@@ -86,6 +91,64 @@ impl Owner {
         &mut self,
         reason: SessionResetReason,
     ) -> Result<SessionResetOutcome, ControlError> {
+        let result = self.rotate_session(reason).await?;
+        if matches!(result, SessionResetOutcome::Reset { .. })
+            && let Some(book) = &self.runtime.chats
+        {
+            book.change(crate::config::sessions::Change::New { temporary: false });
+        }
+        Ok(result)
+    }
+
+    pub(super) fn check_chat(
+        &self,
+        id: Uuid,
+        change: Option<&crate::config::sessions::Change>,
+    ) -> Result<(), ControlError> {
+        if !matches!(self.status.state, Ready | Listening)
+            || self.pending.is_some()
+            || self.job.is_some()
+            || self.turn.is_some()
+        {
+            return Err(ControlError::Blocked(self.status.state));
+        }
+        self.runtime
+            .chats
+            .as_ref()
+            .ok_or_else(|| ControlError::InvalidRequest("Sessions unavailable".into()))?
+            .validate(id, change)
+            .map_err(|e| ControlError::InvalidRequest(e.into()))
+    }
+
+    pub(super) async fn change_chat(
+        &mut self,
+        id: Uuid,
+        change: crate::config::sessions::Change,
+    ) -> Result<(), ControlError> {
+        use crate::config::sessions::Change;
+        self.check_chat(id, Some(&change))?;
+        let rotate = match &change {
+            Change::New { .. } => true,
+            Change::Delete(other) => *other == id,
+            Change::Select(other) => *other != id,
+            Change::Rename(_) | Change::Pin(_) => false,
+        };
+        if rotate {
+            let result = self
+                .rotate_session(SessionResetReason::UserRequested)
+                .await?;
+            if !matches!(result, SessionResetOutcome::Reset { .. }) {
+                return Err(ControlError::Blocked(self.status.state));
+            }
+        }
+        self.runtime.chats.as_ref().unwrap().change(change);
+        Ok(())
+    }
+
+    async fn rotate_session(
+        &mut self,
+        reason: SessionResetReason,
+    ) -> Result<SessionResetOutcome, ControlError> {
         if self.pending.is_some() {
             return Ok(SessionResetOutcome::ReviewActive);
         }
@@ -105,6 +168,7 @@ impl Owner {
             _ => Ready,
         };
         let takeover = self.takeover_until;
+        self.paused_work = None;
         let drained = self.interrupt(next_state).await;
         self.takeover_until = takeover;
         drained?;
@@ -117,6 +181,7 @@ impl Owner {
             .retire_session(&self.status.session_id)
             .await;
         self.status.session_id = Uuid::new_v4().to_string();
+        self.reply = Default::default();
         self.clear_pause();
         self.client_observation = None;
         self.capture_request = self.config.capture.clone();
@@ -160,11 +225,46 @@ impl Owner {
     }
 
     pub(super) async fn cancel_edit(&mut self) -> Result<(), ControlError> {
-        match self.edit_return.take() {
+        let result = match self.edit_return {
             Some(Ready | Listening) => self.resume().await,
             Some(Terminated) => self.interrupt(Terminated).await,
             _ => self.interrupt(Paused).await,
+        };
+        self.edit_return = None;
+        result
+    }
+
+    pub(super) async fn resume_local(&mut self) -> Result<(), ControlError> {
+        self.require_monitor()?;
+        let work = if matches!(self.status.state, Paused | Editing) {
+            self.paused_work.take()
+        } else {
+            None
+        };
+        self.resume().await?;
+        match work {
+            Some(PausedWork::Sessions(sender)) => {
+                // The window owns the timer, original goal and cancellation.
+                // A closed window, Stop or timeout drops the receiver.
+                let _ = sender.send((self.status.session_id.clone(), self.status.generation_id));
+            }
+            Some(PausedWork::Bar(goal)) => {
+                // Never replay an old action or old screen coordinates. Skip
+                // the shortcut parser and start a new observation instead.
+                let prompt = crate::config::sessions::resume_prompt(&goal);
+                let assignment = crate::config::sessions::Assignment::new(goal, false, true);
+                self.admit_command(
+                    CommandOrigin::LocalText,
+                    prompt,
+                    None,
+                    None,
+                    Some(assignment),
+                )
+                .await;
+            }
+            None => {}
         }
+        Ok(())
     }
 
     pub(super) async fn resume(&mut self) -> Result<(), ControlError> {
@@ -173,11 +273,15 @@ impl Owner {
             return Err(ControlError::Blocked(Reviewing));
         }
         if matches!(self.status.state, Terminated | Paused | Editing) {
+            self.paused_work = None;
             self.authority.reactivate();
             self.progress = gate::ProgressGuard::default();
             self.edit_history = None;
-            // The words belonged to the job that stopped.
-            self.reply = super::dialogue::ReplyCard::default();
+            // Dismissing an idle editor must not erase the last exchange.
+            if self.status.state != Editing || !matches!(self.edit_return, Some(Ready | Listening))
+            {
+                self.reply = super::dialogue::ReplyCard::default();
+            }
             self.status.state = Ready;
             self.clear_pause();
             self.listen();
@@ -306,6 +410,33 @@ impl Owner {
         state: SessionState,
         cause: ControlError,
     ) -> Result<(), ControlError> {
+        let operator_pause = state == Paused
+            && matches!(
+                self.status.pause_cause,
+                Some(
+                    PauseCause::Operator | PauseCause::PhysicalTakeover | PauseCause::ExternalInput
+                )
+            );
+        if (operator_pause || state == Editing)
+            && self.pending.is_none()
+            && let Some(book) = &self.runtime.chats
+            && (matches!(self.status.state, Ready | Listening)
+                || (self.status.state == Running
+                    && self.command_origin == Some(CommandOrigin::LocalText)
+                    && !self.instant_turn))
+        {
+            if let Some(sender) = book.take_resume(|id| self.authority.holds(id)) {
+                self.paused_work = Some(PausedWork::Sessions(sender));
+            } else if self.status.state == Running && self.authority.current_owner().is_none() {
+                let goal = book
+                    .context()
+                    .and_then(|ctx| ctx.assignment.map(|a| a.goal))
+                    .or_else(|| self.hud_command.clone());
+                self.paused_work = goal.map(PausedWork::Bar);
+            }
+        } else if !matches!(state, Paused | Editing) || self.status.state == Reviewing {
+            self.paused_work = None;
+        }
         if matches!(state, Paused | Terminated | Editing) {
             self.authority.revoke();
             self.voice_grant = None;
@@ -351,6 +482,7 @@ impl Owner {
             CommandOutcome::Cancelled
         });
         if drained.is_err() && state != Terminated {
+            self.paused_work = None;
             if self.authority.is_active() {
                 self.authority.revoke();
             }
@@ -637,6 +769,9 @@ impl Owner {
         }
         let had_command = self.command_origin.take().is_some();
         let outcome = std::mem::replace(&mut self.turn_outcome, CommandOutcome::Completed);
+        if let Some(book) = &self.runtime.chats {
+            book.finish(outcome, self.status.failure.as_deref());
+        }
         if let Some((reply, outcome)) = self.terminal.take() {
             self.overlay.set_companion_outcome(outcome);
             let _ = reply.send(Ok(outcome));

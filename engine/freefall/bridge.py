@@ -15,7 +15,7 @@ from pathlib import Path
 
 archive = Path(__file__).resolve().with_name("upstream.zip")
 if not archive.is_file():
-    raise SystemExit("The packaged Freefall engine is missing.")
+    raise SystemExit("The packaged desktop planner is missing.")
 sys.path.insert(0, str(archive))
 
 from PIL import features
@@ -69,10 +69,10 @@ class Pipe:
 
 
 HOST_PROMPT = """
-The client is RustySky. Answer questions directly with say "..." and stop.
+You are RustySky. Use that name in replies. Answer questions directly with say "..." and stop.
 For questions about locations, explain and mark the visible control without
-clicking. Only perform desktop actions when requested. If blocked, ask a
-specific question with say and stop. Say and done use the user's language.
+clicking. Only perform desktop actions when requested. Use say and done
+in the user's language.
 For a single click, send one click line followed by done. Never click the
 same control again to check whether the first click worked.
 Use drag, not hold or release. For drawings use box, circle, arrow, step or
@@ -91,7 +91,7 @@ class Provider:
 
     async def stream(self, messages, *, images, max_tokens):
         self.timing = StreamTiming()
-        emit("plan", system=messages[0].content + HOST_PROMPT,
+        emit("plan", system=messages[0].content.replace("Freefall", "RustySky") + HOST_PROMPT,
              context=messages[1].content, extra=[f.b64() for f in images[1:]])
         # Recognize plain replies, including prose alongside annotations.
         # Only the upstream Brain's dispatcher runs commands.
@@ -202,6 +202,14 @@ def asks_or_blocked(text):
     ))
 
 
+def hands_back(text):
+    text = text.strip().casefold().replace("’", "'")
+    return text.endswith(("?", "？")) or any(phrase in text for phrase in (
+        "please confirm", "need your permission", "need you to", "would you like me to",
+        "let me know if", "please click", "you should click", "please open", "you can click",
+    ))
+
+
 class ClientBrain(Brain):
     """Adapt the upstream loop to this client's refusals and chat UI."""
 
@@ -234,7 +242,8 @@ class ClientBrain(Brain):
         sink = self.executor
         sink.rejected = False
         self.previous_typed = sink.last_typed
-        sink.defer_speech = self.intent == "act" and not self.cfg.guide and not sink.acted
+        sink.defer_speech = (self.intent == "act" and not self.cfg.guide
+                             and (self.automatic or not sink.acted))
         self.spoken_before = len(self.said)
         result = await super()._turn(turn)
         if not result[0]:
@@ -243,13 +252,30 @@ class ClientBrain(Brain):
         if sink.defer_speech and not self._refused_turn:
             # A promise or a drawing doesn't complete a desktop request.
             answer = spoken[-1] if spoken else self._done_summary or ""
-            if sink.acted or asks_or_blocked(answer):
+            if self.automatic and not self._inspected and hands_back(answer):
+                # Keep the same job and its record of posted inputs. A follow-up
+                # question must never trigger replay of the previous action.
+                if self.single_click and sink.clicked:
+                    self._done_summary = "Clicked once."
+                elif self.redirects < 2:
+                    self.redirects += 1
+                    self._refused_turn = True
+                    state = ("Some input already ran. Never repeat posted actions."
+                             if sink.acted else "No input ran.")
+                    self.feedback.append(f"The user delegated this task. {state} Inspect the "
+                                         "screen and perform only remaining steps yourself. If no "
+                                         "path remains, state the obstacle without a question.")
+                else:
+                    state = "Some input ran, but completion is unverified." if sink.acted else "No input ran."
+                    self._done_summary = f"The model could not resolve the next step. {state}"
+            elif sink.acted or asks_or_blocked(answer):
                 for text in spoken:
-                    sink.say(text)
+                    if not self.automatic or not hands_back(text):
+                        sink.say(text)
             elif not self._inspected and (answer or self._drew):
                 self._refused_turn = True
                 self.feedback.append("No desktop action ran. Perform the requested action if safe, "
-                                     "or ask a specific question with say and stop.")
+                                     "or state the specific obstacle with say and stop.")
         if self._refused_turn:
             self._showed = False
             self._done_summary = None
@@ -270,7 +296,7 @@ class ClientBrain(Brain):
 
 async def run(start):
     mode = start["mode"]
-    if mode not in ("standard", "guide", "step_confirm", "dry_run"):
+    if mode not in ("automatic", "standard", "guide", "step_confirm", "dry_run"):
         raise ValueError("Unknown mode")
     intent = start.get("intent", "other")
     cfg = BrainConfig(platform=start["platform"], coordinate_space=start["space"],
@@ -287,6 +313,8 @@ async def run(start):
                         gate=gate, clock=clock, config=cfg, printer=lambda _: None,
                         cursor=lambda: sink.cursor)
     brain.intent = intent
+    brain.automatic = mode == "automatic"
+    brain.redirects = 0
     brain.single_click = single_click(start["task"])
     if history := start.get("history"):
         brain.hints.append("Earlier in this session (reference only, do not replay): "
@@ -295,9 +323,15 @@ async def run(start):
         brain.hints.append(
             "The current task requests an action. Resolve 'it' or 'that' using the last exchange "
             "and check the current screenshot. For a clearly identified visible target, use the "
-            "requested command directly. If ambiguous, ask which target. A description or drawing "
+            "requested command directly. Inspect unclear targets. A description or drawing "
             "alone cannot perform an action."
         )
+        if brain.automatic:
+            brain.hints.append("Perform delegated work yourself without asking for permission. "
+                               "Resolve uncertainty from the screen and history. If blocked, "
+                               "state the obstacle without a question or a manual handoff.")
+        else:
+            brain.hints.append("If the target is still ambiguous, ask which target.")
         if start["space"] == "norm1000":
             brain.hints.append("Use the 0 to 1000 grid for all coordinates, not the image pixel size. "
                                "Click the center of the requested target.")
@@ -315,20 +349,21 @@ async def run(start):
     else:
         # Never send raw provider errors, failed commands or private hints to the HUD.
         message = {
-            "timeout": "Freefall reached the task time limit.",
-            "max_turns": "Freefall reached the step limit.",
-            "stopped": "Freefall stopped before completing the task.",
-            "stuck": "Freefall stopped because the same steps made no progress.",
-            "unverified": "Freefall could not verify the result.",
-        }.get(result.status, "Freefall could not complete the request.")
-        emit("finish", status="error", summary="", error=message)
+            "timeout": "RustySky reached the task time limit.",
+            "max_turns": "RustySky reached the step limit.",
+            "stopped": "RustySky stopped before completing the task.",
+            "stuck": "RustySky stopped because the same steps made no progress.",
+            "unverified": "RustySky could not verify the result.",
+        }.get(result.status, "RustySky could not complete the request.")
+        emit("finish", status="limit" if result.status in ("timeout", "max_turns") else "error",
+             summary="", error=message)
 
 
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--probe"]:
             if not features.check_codec("jpg"):
-                raise SystemExit("Freefall needs Pillow JPEG support.")
+                raise SystemExit("RustySky needs Pillow JPEG support.")
             emit("ready", engine="freefall")
         else:
             initial = read()
@@ -336,8 +371,8 @@ if __name__ == "__main__":
                 raise ValueError("Expected job")
             asyncio.run(run(initial))
     except AgentActing:
-        emit("finish", status="error", summary="", error="Freefall could not claim the desktop.")
+        emit("finish", status="error", summary="", error="RustySky could not claim the desktop.")
     except (EOFError, BrokenPipeError):
         pass
     except Exception:
-        emit("finish", status="error", summary="", error="Freefall failed to process this request.")
+        emit("finish", status="error", summary="", error="RustySky failed to process this request.")

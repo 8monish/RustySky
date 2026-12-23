@@ -122,6 +122,7 @@ pub struct RenderedScene {
 pub(super) struct Renderer {
     pub(super) fonts: FontSystem,
     pub(super) cache: SwashCache,
+    pub(super) draft: super::composer::Draft,
     pub(super) displays: Vec<crate::desktop::MonitorInfo>,
     recording_type: Option<RecordingType>,
 }
@@ -375,6 +376,7 @@ impl Renderer {
         Self {
             fonts: font_system(),
             cache: SwashCache::new(),
+            draft: Default::default(),
             displays: vec![],
             recording_type: None,
         }

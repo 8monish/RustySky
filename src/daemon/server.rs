@@ -30,6 +30,7 @@ use tokio::sync::{Mutex, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+pub mod chat;
 mod jobs;
 use jobs::Job;
 
@@ -37,6 +38,7 @@ use jobs::Job;
 pub struct DaemonServer(Arc<Resident>);
 
 struct Resident {
+    chat: chat::Host,
     host: LocalHost,
     root: PathBuf,
     active_route: Option<String>,
@@ -229,6 +231,7 @@ impl DaemonServer {
             ..Default::default()
         };
         Ok(Self(Arc::new(Resident {
+            chat: Default::default(),
             host: LocalHost::new(control).with_monitor(app.control.monitor_id.clone()),
             root,
             active_route,
@@ -347,6 +350,8 @@ impl DaemonServer {
                 tokio::spawn(async move { watcher.run(cancel).await })
             });
             server.refresh_panel().await;
+            let mut appearance = tokio::time::interval(std::time::Duration::from_secs(1));
+            appearance.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
                     biased;
@@ -363,6 +368,11 @@ impl DaemonServer {
                             dispatch.await;
                         } else {
                             tokio::spawn(dispatch);
+                        }
+                    }
+                    _ = appearance.tick(), if server.control().chats.is_some() => {
+                        if tokio::task::spawn_blocking(crate::config::appearance::refresh).await.unwrap_or(false) {
+                            server.0.overlay.set_hud_style(server.0.settings.borrow().hud_style);
                         }
                     }
                     res = tray_avail.changed(), if watch_tray => match res {
@@ -761,7 +771,12 @@ impl DaemonServer {
                 return IpcResponse::Accepted;
             }
             Pause => return self.request(IpcRequest::Pause).await,
-            Resume => return self.request(IpcRequest::Resume).await,
+            Resume => {
+                return match self.control().resume_local().await {
+                    Ok(()) => IpcResponse::Accepted,
+                    Err(error) => Failure::from(error).into(),
+                };
+            }
             Stop => return self.request(IpcRequest::Stop).await,
             ResetSession => return self.request(IpcRequest::ResetSession).await,
             ReplayHistory {
@@ -795,6 +810,13 @@ impl DaemonServer {
                     IpcResponse::Accepted
                 } else {
                     Failure::Invalid("settings_unavailable").into()
+                };
+            }
+            OpenSessions(draft) => {
+                return if self.open_sessions(draft.0).await {
+                    IpcResponse::Accepted
+                } else {
+                    Failure::Invalid("sessions_unavailable").into()
                 };
             }
             OpenBar => {

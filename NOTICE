@@ -7,7 +7,8 @@ MIT OR Apache-2.0 licenses. The project was renamed and its interface,
 application mode and settings were changed. RustySky is not affiliated with
 or endorsed by the DeskDive authors or OpenAI.
 
-Sky uses adapted portions of rust-glass 0.4.0
+Sky, Sessions and Settings use adapted portions of rust-glass 0.4.0,
+including its animation springs and glass material profiles
 (https://github.com/MasterKPG/rust-glass), Copyright (c) 2026 Mohammad Amara,
 under the MIT License. See THIRD_PARTY_LICENSES/rust-glass-MIT.txt.
 

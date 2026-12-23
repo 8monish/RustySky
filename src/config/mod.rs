@@ -15,12 +15,14 @@ use std::{
 
 #[cfg(windows)]
 mod acl;
+pub mod appearance;
 pub mod credentials;
 mod hotkey;
 pub mod legacy;
 pub mod memory;
 pub mod migrate;
 pub mod persist;
+pub mod sessions;
 
 pub use credentials::{CredentialsStore, EnvFileStore, SecretSource, SecretValue};
 use hotkey::HotkeySetting;
@@ -346,7 +348,7 @@ pub enum Engine {
     /// The model writes one plain command per line. Works with any model.
     #[default]
     Script,
-    /// Run the upstream Freefall planner with native capture and input.
+    /// Run the upstream planner with native capture and input.
     Freefall,
     /// The model calls functions, for models trained on tool use.
     Tools,
@@ -1025,13 +1027,13 @@ impl AppConfig {
         for route in &self.control.freefall_fallbacks {
             let provider = self
                 .active_provider("brain", route)?
-                .ok_or_else(|| invalid("Freefall needs an HTTP vision provider"))?;
+                .ok_or_else(|| invalid("RustySky needs an HTTP vision provider"))?;
             use crate::models::WireProtocol::*;
             if !matches!(
                 crate::models::Catalog::builtin().resolve_protocol(&provider)?,
                 GeminiHttp | OpenAiChat | OpenAiResponses | AnthropicMessages | OllamaChat
             ) {
-                return Err(invalid("Unsupported Freefall fallback protocol"));
+                return Err(invalid("Unsupported model fallback protocol"));
             }
         }
         crate::models::RoutePlan::resolve(self, &crate::models::Catalog::builtin())?;
